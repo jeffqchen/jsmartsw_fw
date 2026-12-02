@@ -178,13 +178,8 @@ void jsmartsw_core1Setup()
   // Pico native hardware initialization
   ////Pico Built-in LED Init
   picoLedInit();
-  // Pico built-in uart0 init
-  tink_uartInit();
-
-#ifdef TINK_MONITOR_STATUS
-  // Register the hardware UART interrupt to core
-  tink_uartInterruptRegister();
-#endif  
+  // Initialize application-side Tink communication state.
+  tink_commInit();
 
   //Read save data from flash
   readSaveDataFromFlash();
@@ -241,6 +236,7 @@ void jsmartsw_core2Setup()
   #endif
 
   controller_init_deviceRegister();
+  tink_uartInit();
   usbHost_init();
 
   core2SetupFinish = true;
@@ -342,6 +338,7 @@ void jsmartsw_core2Loop()
   #endif
 
   routine_usbHost();
+  routine_tinkU5Transport();
 
   #ifdef SECOND_LOOP_TIMING_DBG
     timingMsg2 += "<< Loop2 >> " + String(millis() - loopTime2) + "\t";
