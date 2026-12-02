@@ -74,7 +74,6 @@ void buffer_init(SerialBuffer* cb) {
   cb->pushLock = false;
 }
 
-uart_hw_t* u5UartRegs = uart_get_hw(PICO_U5_UART_PORT_HW); // Hardware register pointer for U5
 SerialBuffer u1_rx_buffer;
 SerialBuffer u5_rx_buffer;
 
