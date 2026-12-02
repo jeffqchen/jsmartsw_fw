@@ -212,9 +212,10 @@ typedef struct {
 
 #endif
 
-// init
-void tink_uartInit();
-void tink_uartInterruptRegister();
+// Initialization
+void tink_commInit();   // Core 1 application-side state
+void tink_uartInit();   // Core 2 U5 hardware UART
+void routine_tinkU5Transport(); // Core 2 U5 RX servicing
 
 // external function
 void routine_tinkCommunication();   //Serial keepalive message to RT4K
