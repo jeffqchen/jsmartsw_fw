@@ -1,9 +1,6 @@
 #include "mydebug.h"
 
 #include "gsw_hardware.h"
-#include "hardware/irq.h"
-#include "hardware/uart.h"
-#include "hardware/regs/intctrl.h"
 #include "SerialUART.h"
 
 #include "tinkComm.h"
@@ -53,9 +50,6 @@ bool sendMessageToSerialUart(String, SerialUART *);
 bool sendMessageToUsbFtdi(String, Adafruit_USBH_CDC*);
 bool sendMessageToUsbFtdiNoBlock(String, Adafruit_USBH_CDC*);
 
-#ifdef TINK_MONITOR_STATUS
-  static void tink_u5_rx_ISR();
-#endif
 //////////// END OF FUNCTION PROTOTYPES ////////////
 
 /////////////////////////////
@@ -160,27 +154,21 @@ static void tinkStateDigest();  //internal power routine
 static void sendMessageToTink(String);
 //////////// END OF FUNCTION PROTOTYPES ////////////
 
-void tink_uartInit() {
-  // U5 Software Serial Setup
-  pinMode(PICO_U5_RX_PIN, INPUT_PULLUP);
-  PICO_U5_UART_PORT_SW.setTX(PICO_U5_TX_PIN);
-  PICO_U5_UART_PORT_SW.setRX(PICO_U5_RX_PIN);
-  PICO_U5_UART_PORT_SW.begin(TINK_U5_UART_BAUD_RATE, TINK_U5_UART_CONFIG);
-  PICO_U5_UART_PORT_SW.println("TINK_UART_COMMAND_ECHO_VERSION");
-  //PICO_U5_UART_PORT_SW.flush();
-
+void tink_commInit() {
+  // Application-side RX buffers are initialized on Core 1.
   buffer_init(&u1_rx_buffer);
   buffer_init(&u5_rx_buffer);
 
   tink_notifyUsbcDisonnected();
 }
 
-// Interrupt register to specific core by running in the core's setup()
-void tink_uartInterruptRegister()
-{
-#ifdef TINK_MONITOR_STATUS  
-  attachInterrupt(digitalPinToInterrupt(PICO_U5_RX_PIN), tink_u5_rx_ISR, FALLING);
-#endif
+// U5 hardware UART initialization is owned by Core 2.
+void tink_uartInit() {
+  pinMode(PICO_U5_RX_PIN, INPUT_PULLUP);
+  PICO_U5_UART_PORT_SW.setTX(PICO_U5_TX_PIN);
+  PICO_U5_UART_PORT_SW.setRX(PICO_U5_RX_PIN);
+  PICO_U5_UART_PORT_SW.begin(TINK_U5_UART_BAUD_RATE, TINK_U5_UART_CONFIG);
+  PICO_U5_UART_PORT_SW.println("TINK_UART_COMMAND_ECHO_VERSION");
 }
 
 void tink_svsInputChange(unsigned int newInput) {
@@ -217,20 +205,6 @@ void tuh_cdc_rx_cb(uint8_t idx)
   }
 }
 
-void tink_u5_rx_ISR() 
-{
-  if (TINK_UART_PORT_TYPE_HD15 == myTink.activeUartPort)
-  {
-    // Check if the interrupt flag for Received Data is set
-    if (!(u5UartRegs->fr & UART_UARTFR_RXFE_BITS)) 
-    {
-      uint8_t received_byte = u5UartRegs->dr;  // Read from hardware register
-
-      // Push to buffer. Ignore return unless handling overflows.
-      buffer_push(&u5_rx_buffer, received_byte);
-    }
-  }
-}
 #endif
 
 void tinkSendStatusUpdateRequest()
@@ -412,6 +386,21 @@ void sendMessageToTink(String msg)
       }
     }
   }
+}
+
+void routine_tinkU5Transport() {
+#ifdef TINK_MONITOR_STATUS
+  // U1 always has priority. Only service U5 while CDC is not mounted.
+  if (false == myTink.u1.portPresent) {
+    while (PICO_U5_UART_PORT_SW.available() > 0) {
+      int receivedByte = PICO_U5_UART_PORT_SW.read();
+      if (receivedByte >= 0) {
+        // Transitional byte FIFO: Core 1 still owns message parsing.
+        buffer_push(&u5_rx_buffer, static_cast<uint8_t>(receivedByte));
+      }
+    }
+  }
+#endif
 }
 
 void routine_tinkCommunication() {
