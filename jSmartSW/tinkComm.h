@@ -42,9 +42,7 @@ enum {
 // Serial
 //////////////////////
 
-#define PICO_U5_UART_PORT_HW uart0
 #define PICO_U5_UART_PORT_SW Serial1
-#define PICO_U5_HW_IRQ  UART0_IRQ
 #define PICO_U5_TX_PIN  0 //GPIO
 #define PICO_U5_RX_PIN  1 //GPIO
 #define TINK_U5_UART_BAUD_RATE 9600
