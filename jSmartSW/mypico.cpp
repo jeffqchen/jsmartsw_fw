@@ -146,15 +146,6 @@ static bool setupMode_initialEnter = true;
   static void picoLedInit();
   static void keypadBootCheck();
   static void routine_watchdogSupervisor();
-static void initTrace(const char* message)
-{
-#ifdef DEBUG
-  debugPort->println(String("[INIT] ") + message);
-  debugPort->flush();
-#else
-  (void)message;
-#endif
-}
 //////////// END OF FUNCTION PROTOTYPES ////////////
 
 ////////////////////////////////////////
@@ -207,43 +198,31 @@ void jsmartsw_core1Setup()
   // cannot leave the MCU running indefinitely. Use a longer startup window
   // for initialization routines; the normal runtime timeout is restored
   // once both cores are ready.
-  initTrace("Starting watchdog_enable(startup timeout)");
   watchdog_enable(PICO_WATCHDOG_STARTUP_TIMEOUT, true);
-  initTrace("Finished watchdog_enable(startup timeout)");
 
   ///////////////////////////////////////////
   // Hardware Init
   ///////////////////////////////////////////
   // Pico native hardware initialization
   ////Pico Built-in LED Init
-  initTrace("Starting picoLedInit()");
   picoLedInit();
-  initTrace("Finished picoLedInit()");
   watchdog_update();
 
   // Initialize application-side Tink communication state.
-  initTrace("Starting tink_commInit()");
   tink_commInit();
-  initTrace("Finished tink_commInit()");
   watchdog_update();
 
   //Read save data from flash
-  initTrace("Starting readSaveDataFromFlash()");
   readSaveDataFromFlash();
-  initTrace("Finished readSaveDataFromFlash()");
   watchdog_update();
 
   // Peripheral initialization
   //// RGB LED
-  initTrace("Starting rgbLed_init()");
   rgbLed_init();
-  initTrace("Finished rgbLed_init()");
   watchdog_update();
 
   ////Screen
-  initTrace("Starting screen_init()");
   screen_init();
-  initTrace("Finished screen_init()");
   watchdog_update();
 
   ///////////////////////////////////////////
@@ -251,47 +230,33 @@ void jsmartsw_core1Setup()
   ///////////////////////////////////////////
 
   //check for stuck button
-  initTrace("Starting keypadBootCheck()");
   keypadBootCheck();
-  initTrace("Finished keypadBootCheck()");
   watchdog_update();
 
   //boot animations
   ////OLED screen boot splash screen
-  initTrace("Starting screen_bootSplash()");
   screen_bootSplash();
-  initTrace("Finished screen_bootSplash()");
   watchdog_update();
 
   ////RGB LED animation
-  initTrace("Starting rgbLed_bootAnimation()");
   rgbLed_bootAnimation();
-  initTrace("Finished rgbLed_bootAnimation()");
   watchdog_update();
 
   ////OLED screen animation part B
-  initTrace("Starting screen_bootAnimationA()");
   screen_bootAnimationA();
-  initTrace("Finished screen_bootAnimationA()");
   watchdog_update();
 
   // Switch mode to auto during initialization
-  initTrace("Starting gswMode_changeToAuto()");
   gswMode_changeToAuto();
-  initTrace("Finished gswMode_changeToAuto()");
   watchdog_update();
 
   ////////////////////////////////////////////
   // Wait for core 2 to finish initialization
-  initTrace("Waiting for hardware Core 1 initialization");
   while(!core2SetupFinish) ;
-  initTrace("Hardware Core 1 initialization complete");
   ////////////////////////////////////////////
 
   // Restore the shorter runtime timeout now that startup is complete.
-  initTrace("Starting watchdog_enable(runtime timeout)");
   watchdog_enable(PICO_WATCH_DOG_TIMEOUT, true);
-  initTrace("Finished watchdog_enable(runtime timeout)");
 
   pico_setMainProgramMode(JSMARTSW_POST_BOOT);
 
@@ -307,16 +272,11 @@ void jsmartsw_core2Setup()
 {
   #ifdef DEBUG
     while (NULL == debugPort) ; //Do NOT start without the debug serial port being ready
-    initTrace("Hardware Core 1: debug serial port ready");
   #endif
-
-  initTrace("Hardware Core 1: Starting controller_init_deviceRegister()");
   controller_init_deviceRegister();
-  initTrace("Hardware Core 1: Finished controller_init_deviceRegister()");
 
   // Initialize the Core 1 -> Core 0 controller handoff before USB callbacks
   // can begin producing reports.
-  initTrace("Hardware Core 1: Starting controller_stateQueueInit()");
   if (!controller_stateQueueInit())
   {
     #ifdef DEBUG
@@ -325,19 +285,9 @@ void jsmartsw_core2Setup()
     #endif
     while (true) delay(100);
   }
-  initTrace("Hardware Core 1: Finished controller_stateQueueInit()");
-
-  initTrace("Hardware Core 1: Starting tink_uartInit()");
   tink_uartInit();
-  initTrace("Hardware Core 1: Finished tink_uartInit()");
-
-  initTrace("Hardware Core 1: Starting usbHost_init()");
   usbHost_init();
-  initTrace("Hardware Core 1: Finished usbHost_init()");
-
-  initTrace("Hardware Core 1: Setting core2SetupFinish");
   core2SetupFinish = true;
-  initTrace("Hardware Core 1: Initialization complete");
 }
 
 // Main loop for different cores
