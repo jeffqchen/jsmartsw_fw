@@ -175,7 +175,7 @@ typedef struct {
   uint8_t tinkDevice;
 
   //power state
-  uint8_t powerState;
+  volatile uint8_t powerState; // Shared between application and transport cores
 
   //current uart
   uint8_t activeUartPort;
