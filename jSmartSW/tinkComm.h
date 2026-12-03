@@ -196,12 +196,12 @@ typedef struct {
 #endif
 
 // Initialization
-void tink_commInit();   // Core 1 application-side state
-void tink_uartInit();   // Core 2 U5 hardware UART
-void routine_tinkU5Transport(); // Core 2 U5 RX servicing
+void tink_commInit();   // Core 0 queue initialization and application-side state
+void tink_uartInit();   // Core 1 U5 hardware UART
+void routine_tinkU5Transport(); // Core 1 U1/U5 transport servicing
 
 // external function
-void routine_tinkCommunication();   //Serial keepalive message to RT4K
+void routine_tinkCommunication();   // Core 0 line parsing and application communication
 void tink_svsInputChange(unsigned int);
 
 void tink_cycleQuickTabsIncrease();
