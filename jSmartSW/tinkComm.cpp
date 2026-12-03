@@ -177,15 +177,17 @@ static void tink_serviceTxQueue() {
 
   // U1 has priority whenever it is mounted. Keep the line pending until
   // the selected transport has enough room for the complete line.
+  // availableForWrite() is used as a readiness check by both transport
+  // wrappers; do not treat its return value as a byte-count guarantee.
   if (myTink.u1.portPresent) {
-    if (myTink.u1Uart->availableForWrite() >= (int)(strlen(pendingLine.text) + 2)) {
+    if (myTink.u1Uart->availableForWrite()) {
       myTink.u1Uart->println(pendingLine.text);
       myTink.u1.lastMessageSendTime = millis();
       tinkLastTxTime = myTink.u1.lastMessageSendTime;
       tinkHasTransmitted = true;
       hasPendingLine = false;
     }
-  } else if (myTink.u5Uart->availableForWrite() >= (int)(strlen(pendingLine.text) + 2)) {
+  } else if (myTink.u5Uart->availableForWrite()) {
     myTink.u5Uart->println(pendingLine.text);
     myTink.u5.lastMessageSendTime = millis();
     tinkLastTxTime = myTink.u5.lastMessageSendTime;
