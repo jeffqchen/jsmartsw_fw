@@ -74,9 +74,9 @@ bool switchJoyCon_is_hardware(uint8_t dev_addr)
 
 bool switchJoyCon_is_registeredInstance(uint8_t dev_addr)
 {
-  return (  switchJoyCon_is_hardware(dev_addr)  &&
-            dev_addr == grip_devAddr            &&
-            true == gripIsPresent               );
+  // Core 0 tick processing must use the registered-device cache, not TinyUSB.
+  return (  dev_addr == grip_devAddr      &&
+            true == gripIsPresent         );
 }
 
 bool isGripComplete()
@@ -664,7 +664,7 @@ bool switchJoyCon_has_activity()
 
 void switchJoyCon_setupTick(holding_left_right holdState, uint8_t dev_addr, uint8_t instance)
 {
-  if (switchJoyCon_is_hardware(dev_addr))
+  if (switchJoyCon_is_registeredInstance(dev_addr))
   {
     if (false == joyConTicking)
     {
@@ -684,7 +684,7 @@ void switchJoyCon_setupTick(holding_left_right holdState, uint8_t dev_addr, uint
 
 void switchJoyCon_visualTick(holding_left_right holdState, uint8_t dev_addr, uint8_t instance)
 {
-  if (switchJoyCon_is_hardware(dev_addr))
+  if (switchJoyCon_is_registeredInstance(dev_addr))
   {
     #ifdef SWITCHJOYCON_DBG
       debugPort->println("[Tick] Instance = " + String(instance) + ", Led Offset = " + String(joyCon_ledOffset) + ", numOfTicks = " + String(numOfTicks));
@@ -732,7 +732,7 @@ void switchJoyCon_visualTick(holding_left_right holdState, uint8_t dev_addr, uin
 
 void switchJoyCon_tactileTick(holding_left_right holdState, uint8_t dev_addr, uint8_t instance)
 {
-  if (switchJoyCon_is_hardware(dev_addr))
+  if (switchJoyCon_is_registeredInstance(dev_addr))
   {
     if (HOLDING_LEFT == holdState)
     {
@@ -765,7 +765,7 @@ void switchJoyCon_tactileTick(holding_left_right holdState, uint8_t dev_addr, ui
 
 void switchJoyCon_executeTick (holding_left_right holdState, uint8_t dev_addr, uint8_t instance)
 {
-  if (switchJoyCon_is_hardware(dev_addr))
+  if (switchJoyCon_is_registeredInstance(dev_addr))
   {
     //stop rumble when vibration duration is reached
     if( millis() - rumbleStartTime > 50       || 
