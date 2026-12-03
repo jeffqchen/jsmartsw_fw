@@ -35,6 +35,7 @@ tusb_rhport_init_t dev_init = {
 };
 
 #include "Adafruit_TinyUSB.h"
+#include "host/hcd.h"
 
 Adafruit_USBH_Host USBHost;
 Adafruit_USBH_CDC cdcUart;
@@ -157,6 +158,15 @@ static std::atomic<uint32_t> tinkCdcTxCleanupCount(0);
 static std::atomic<int> tinkCdcLastMountIndex(-1);
 static std::atomic<int> tinkCdcLastUnmountIndex(-1);
 static std::atomic<int> tinkCdcLastCachedIndex(-1);
+
+// TinyUSB host event diagnostics. tuh_event_hook_cb() can run in the USB ISR,
+// so it records atomics only; Core 0 prints the snapshots.
+static std::atomic<uint32_t> tinkUsbAttachEventCount(0);
+static std::atomic<uint32_t> tinkUsbRemoveEventCount(0);
+static std::atomic<uint32_t> tinkUsbXferEventCount(0);
+static std::atomic<uint32_t> tinkUsbLastEventId(UINT32_MAX);
+static std::atomic<uint8_t> tinkUsbLastEventRhport(0);
+static std::atomic<bool> tinkUsbLastEventInIsr(false);
 
 // USB callbacks run on Core 1; UI/String updates must be deferred to Core 0.
 static std::atomic<int> tinkPendingInterfaceNotification(-1);
@@ -769,6 +779,18 @@ void routine_tinkCommunication() {
                       (unsigned long)tinkTxPendingLength,
                       (unsigned int)tinkTxLastCompletedSource,
                       tinkTxLastCompletedLine);
+    const bool usbHostActive = tuh_rhport_is_active(USB_NATIVE_HOST_ROOT_PORT);
+    const bool usbRootPortConnected =
+        usbHostActive && hcd_port_connect_status(USB_NATIVE_HOST_ROOT_PORT);
+    debugPort->printf("[USB host events] attach=%lu remove=%lu xfer=%lu last_event=%lu rhport=%u in_isr=%u host_active=%u root_connected=%u\n",
+                      (unsigned long)tinkUsbAttachEventCount.load(std::memory_order_relaxed),
+                      (unsigned long)tinkUsbRemoveEventCount.load(std::memory_order_relaxed),
+                      (unsigned long)tinkUsbXferEventCount.load(std::memory_order_relaxed),
+                      (unsigned long)tinkUsbLastEventId.load(std::memory_order_relaxed),
+                      (unsigned int)tinkUsbLastEventRhport.load(std::memory_order_relaxed),
+                      (unsigned int)tinkUsbLastEventInIsr.load(std::memory_order_relaxed),
+                      (unsigned int)usbHostActive,
+                      (unsigned int)usbRootPortConnected);
     debugPort->printf("[CDC lifecycle] mount_cb=%lu mount_rt4k=%lu unmount_cb=%lu matched=%lu mismatch=%lu umount_done=%lu tx_cleanup=%lu last_mount_idx=%d last_unmount_idx=%d cached_idx=%d present=%u pending_unmount=%u\n",
                       (unsigned long)tinkCdcMountCallbackCount.load(std::memory_order_relaxed),
                       (unsigned long)tinkCdcMountRt4kCount.load(std::memory_order_relaxed),
@@ -1102,7 +1124,27 @@ bool sendMessageToSerialUart(String msg, SerialUART * uartPort)
 
 //--------------------------------------------------------------------+
 // TinyUSB Host callbacks
-//--------------------------------------------------------------------+1
+//--------------------------------------------------------------------+
+void tuh_event_hook_cb(uint8_t rhport, uint32_t eventid, bool in_isr) {
+  switch (eventid) {
+    case HCD_EVENT_DEVICE_ATTACH:
+      tinkUsbAttachEventCount.fetch_add(1, std::memory_order_relaxed);
+      break;
+    case HCD_EVENT_DEVICE_REMOVE:
+      tinkUsbRemoveEventCount.fetch_add(1, std::memory_order_relaxed);
+      break;
+    case HCD_EVENT_XFER_COMPLETE:
+      tinkUsbXferEventCount.fetch_add(1, std::memory_order_relaxed);
+      break;
+    default:
+      break;
+  }
+
+  tinkUsbLastEventId.store(eventid, std::memory_order_relaxed);
+  tinkUsbLastEventRhport.store(rhport, std::memory_order_relaxed);
+  tinkUsbLastEventInIsr.store(in_isr, std::memory_order_relaxed);
+}
+
 void tuh_cdc_mount_cb(uint8_t idx) {
 #ifdef CDC_DBG
   tuh_itf_info_t info;
