@@ -5,6 +5,9 @@
 
 #include "tinkComm.h"
 
+#include "pico/util/queue.h"
+#include <string.h>
+
 #include "mypico.h"
 #include "rgbled.h"
 
@@ -66,56 +69,108 @@ static bool tinkPowerUpSvsUpdateSent = true;
 static int currentTabNum = 0;
 static String quickTabPages[NUM_QUICK_TABS] = { QUICK_TABS_ARRAY };
 
-// Circular Buffer Implementation
-// Initialize the buffer
-void buffer_init(SerialBuffer* cb) {
-  cb->head = 0;
-  cb->tail = 0;
-  cb->pushLock = false;
-}
+// Line-oriented inter-core transport queues.
+// Core 1 produces RX lines and consumes TX lines; Core 0 does the inverse.
+static const uint TINK_LINE_MAX_LENGTH = 256;
+static const uint TINK_RX_QUEUE_DEPTH = 16;
+static const uint TINK_TX_QUEUE_DEPTH = 16;
 
-SerialBuffer u1_rx_buffer;
-SerialBuffer u5_rx_buffer;
+struct TinkRxLine {
+  uint8_t source;
+  char text[TINK_LINE_MAX_LENGTH];
+};
 
-// Check if buffer is empty
-bool buffer_is_empty(SerialBuffer* cb) {
-  return (cb->head == cb->tail);
-}
+struct TinkTxLine {
+  char text[TINK_LINE_MAX_LENGTH];
+};
 
-// Check if buffer is full
-bool buffer_is_full(SerialBuffer* cb) {
-  return (((cb->head + 1) & CIRCULAR_BUFFER_MASK) == cb->tail);
-}
+static queue_t tinkRxLineQueue;
+static queue_t tinkTxLineQueue;
+static bool tinkLineQueuesInitialized = false;
 
-// Push a byte into the buffer (Called by Serial/UART ISR)
-bool buffer_push(SerialBuffer* cb, uint8_t data) {
-  cb->pushLock = true;
+static char tinkRxAssembly[TINK_LINE_MAX_LENGTH];
+static uint16_t tinkRxAssemblyLength = 0;
+static uint8_t tinkRxAssemblySource = TINK_UART_PORT_TYPE_END;
+static bool tinkRxAssemblyOverflow = false;
 
-  uint16_t next_head = (cb->head + 1) & CIRCULAR_BUFFER_MASK;
+static bool tink_enqueueTxLine(const String& message);
+static void tink_receiveByte(uint8_t source, uint8_t value);
+static void tink_processRxLines();
+static void tink_serviceTxQueue();
 
-  if (next_head == cb->tail) {
-    cb->pushLock = false;
-    return false;  // Buffer overflow! No space left.
+// Assemble complete newline-terminated messages on the transport-owning core.
+static void tink_receiveByte(uint8_t source, uint8_t value) {
+  if (source != tinkRxAssemblySource) {
+    tinkRxAssemblyLength = 0;
+    tinkRxAssemblyOverflow = false;
+    tinkRxAssemblySource = source;
   }
 
-  cb->buffer[cb->head] = data;
-  cb->head = next_head;
+  if (value == '\r') return;
 
-  cb->pushLock = false;
-  return true;
-}
-
-// Pop a byte from the buffer (Called by Main Loop)
-bool buffer_pop(SerialBuffer* cb, uint8_t* data) {
-  while(cb->pushLock);
-
-  if (buffer_is_empty(cb)) {
-    return false;  // Buffer empty!
+  if (value == '\n') {
+    if (!tinkRxAssemblyOverflow && tinkRxAssemblyLength > 0) {
+      TinkRxLine line;
+      line.source = source;
+      tinkRxAssembly[tinkRxAssemblyLength] = '\0';
+      memcpy(line.text, tinkRxAssembly, tinkRxAssemblyLength + 1);
+      queue_try_add(&tinkRxLineQueue, &line);
+    }
+    tinkRxAssemblyLength = 0;
+    tinkRxAssemblyOverflow = false;
+    return;
   }
 
-  *data = cb->buffer[cb->tail];
-  cb->tail = (cb->tail + 1) & CIRCULAR_BUFFER_MASK;
-  return true;
+  if (!tinkRxAssemblyOverflow) {
+    if (tinkRxAssemblyLength < TINK_LINE_MAX_LENGTH - 1) {
+      tinkRxAssembly[tinkRxAssemblyLength++] = (char)value;
+    } else {
+      // Discard the entire oversized line through its terminating newline.
+      tinkRxAssemblyLength = 0;
+      tinkRxAssemblyOverflow = true;
+    }
+  }
+}
+
+static bool tink_enqueueTxLine(const String& message) {
+  if (!tinkLineQueuesInitialized || message.length() >= TINK_LINE_MAX_LENGTH) return false;
+
+  TinkTxLine line;
+  memcpy(line.text, message.c_str(), message.length());
+  line.text[message.length()] = '\0';
+  return queue_try_add(&tinkTxLineQueue, &line);
+}
+
+static void tink_processRxLines() {
+  TinkRxLine line;
+  while (queue_try_remove(&tinkRxLineQueue, &line)) {
+    tinkUartStateEntry* state = (line.source == TINK_UART_PORT_TYPE_USBC) ? &myTink.u1 : &myTink.u5;
+    state->lastMessageReceiveTime = millis();
+    state->hasUpdate = true;
+    tink_parseSerialMessage(line.text, strlen(line.text), &state->hasUpdate);
+  }
+}
+
+static void tink_serviceTxQueue() {
+  static TinkTxLine pendingLine;
+  static bool hasPendingLine = false;
+
+  if (!hasPendingLine) {
+    hasPendingLine = queue_try_remove(&tinkTxLineQueue, &pendingLine);
+  }
+  if (!hasPendingLine) return;
+
+  // U1 has priority whenever it is mounted. Keep the line pending until
+  // the selected transport has enough room for the complete line.
+  if (myTink.u1.portPresent) {
+    if (myTink.u1Uart->availableForWrite() >= (int)(strlen(pendingLine.text) + 2)) {
+      myTink.u1Uart->println(pendingLine.text);
+      hasPendingLine = false;
+    }
+  } else if (myTink.u5Uart->availableForWrite() >= (int)(strlen(pendingLine.text) + 2)) {
+    myTink.u5Uart->println(pendingLine.text);
+    hasPendingLine = false;
+  }
 }
 
 ////////////////////////////////////
@@ -128,23 +183,9 @@ tinkStates myTink = {
                               TINK_INPUT_HDMI,
                               TINK_OUTPUT_STOCK_RES_480P,
                               &cdcUart,
-                              { false,
-                                false,
-                                0,
-                                0,
-                                0,
-                                &u1_rx_buffer,
-                                NULL },
+                              { false, false, 0, 0, 0 },
                               &PICO_U5_UART_PORT_SW,
-                              {
-                                true,
-                                false,
-                                0,
-                                0,
-                                0,
-                                &u5_rx_buffer,
-                                NULL,
-                              }
+                              { true, false, 0, 0, 0 }
                             };
 
 /////////////// FUNCTION PROTOTYPES ////////////////
@@ -154,9 +195,10 @@ static void sendMessageToTink(String);
 //////////// END OF FUNCTION PROTOTYPES ////////////
 
 void tink_commInit() {
-  // Application-side RX buffers are initialized on Core 1.
-  buffer_init(&u1_rx_buffer);
-  buffer_init(&u5_rx_buffer);
+  // Called on Core 0 before Core 1 starts the USB host.
+  queue_init(&tinkRxLineQueue, sizeof(TinkRxLine), TINK_RX_QUEUE_DEPTH);
+  queue_init(&tinkTxLineQueue, sizeof(TinkTxLine), TINK_TX_QUEUE_DEPTH);
+  tinkLineQueuesInitialized = true;
 
   tink_notifyUsbcDisonnected();
 }
@@ -199,7 +241,7 @@ void tuh_cdc_rx_cb(uint8_t idx)
 
     for (int i = 0; i < readCount; i++)
     {
-      buffer_push(&u1_rx_buffer, buf[i]);
+      tink_receiveByte(TINK_UART_PORT_TYPE_USBC, buf[i]);
     }
   }
 }
@@ -322,46 +364,6 @@ void tink_parseSerialMessage(const char* msg, int len, bool* portHasUpdate) {
   }  
 }
 
-void processRxBuffer(SerialBuffer* circularBuf, unsigned long* lastMessageTime, bool* portHasUpdate) {
-  uint8_t byte;
-  static char msg_frame[1024];
-  static unsigned int msg_idx = 0;
-
-#ifdef TINK_UART_DBG
-    //debugPort->println("[UART] In buffer processor");
-#endif
-
-  while (buffer_pop(circularBuf, &byte)) {
-
-#ifdef TINK_UART_DBG
-    //debugPort->printf("0x%02hhX ", byte);
-#endif
-
-    if (msg_idx < (sizeof(msg_frame) - 1)) {
-      msg_frame[msg_idx++] = (char)byte;
-      //*lastMessageTime = millis();
-    }
-    *lastMessageTime = millis();
-  }
-
-  if (millis() - *lastMessageTime > TINK_UART_MESSAGE_WINDOW) {
-    if (msg_idx > 0) {
-      msg_frame[msg_idx] = '\0';  // Null-terminate
-
-#ifdef TINK_UART_DBG
-      debugPort->println(">>>>>>>>>>>>[MSG]<<<<<<<<<<<<\n" + \
-                          String(msg_frame) + \
-                         "\n>>>>>>>" + String(msg_idx) + " bytes <<<<<");
-#endif
-
-      // Route message to your application parser
-      tink_parseSerialMessage(msg_frame, msg_idx, portHasUpdate);
-
-      msg_idx = 0;  // Reset index for next message
-    }
-  }
-}
-
 void sendMessageToTink(String msg) 
 {
   // NO send unless power is confirmed ON!
@@ -389,17 +391,17 @@ void sendMessageToTink(String msg)
 
 void routine_tinkU5Transport() {
 #ifdef TINK_MONITOR_STATUS
-  // U1 always has priority. Only service U5 while CDC is not mounted.
-  if (false == myTink.u1.portPresent) {
+  // U1 always has priority. Only accept U5 input while U1 is absent.
+  if (!myTink.u1.portPresent) {
     while (PICO_U5_UART_PORT_SW.available() > 0) {
       int receivedByte = PICO_U5_UART_PORT_SW.read();
       if (receivedByte >= 0) {
-        // Transitional byte FIFO: Core 1 still owns message parsing.
-        buffer_push(&u5_rx_buffer, static_cast<uint8_t>(receivedByte));
+        tink_receiveByte(TINK_UART_PORT_TYPE_HD15, static_cast<uint8_t>(receivedByte));
       }
     }
   }
 #endif
+  tink_serviceTxQueue();
 }
 
 void routine_tinkCommunication() {
@@ -460,13 +462,8 @@ void routine_tinkCommunication() {
 
   // Tink-side house keeping
 #ifdef TINK_MONITOR_STATUS
-  // Process the fast response RX buffers
-  if (TINK_UART_PORT_TYPE_USBC == myTink.activeUartPort)
-  {
-    processRxBuffer(&u1_rx_buffer, &myTink.u1.lastMessageReceiveTime, &myTink.u1.hasUpdate);
-  } else {
-    processRxBuffer(&u5_rx_buffer, &myTink.u5.lastMessageReceiveTime, &myTink.u5.hasUpdate);
-  }
+  // Consume only complete lines delivered by the transport core.
+  tink_processRxLines();
 
   tinkStateDigest();
 
@@ -729,26 +726,13 @@ void routine_usbHost() {
 }
 
 bool sendMessageToUsbFtdi(String newMessage, Adafruit_USBH_CDC* usbCdc) {
-  if (TINK_UART_PORT_TYPE_USBC == myTink.activeUartPort)
-  {
-    if ( true == myTink.u1.portPresent && usbCdc->availableForWrite() )
-    {
-      usbCdc->println(newMessage);
-      usbCdc->flush();
-      return true;
-    }
-  }
-  return false;
+  (void)usbCdc;
+  return tink_enqueueTxLine(newMessage);
 }
 
 bool sendMessageToUsbFtdiNoBlock(String newMessage, Adafruit_USBH_CDC* usbCdc) {
-  if ( true == myTink.u1.portPresent && usbCdc->availableForWrite() )
-  {
-    usbCdc->println(newMessage);
-    usbCdc->flush();
-    return true;
-  }
-  return false;
+  (void)usbCdc;
+  return tink_enqueueTxLine(newMessage);
 }
 
 bool tink_isThereActivity() {
@@ -797,13 +781,8 @@ static void tinkActivitySet() {
 
 bool sendMessageToSerialUart(String msg, SerialUART * uartPort)
 {
-  if (uartPort->availableForWrite())
-  {
-    uartPort->println(msg);
-    uartPort->flush();
-    return true;
-  }
-  return false;
+  (void)uartPort;
+  return tink_enqueueTxLine(msg);
 }
 
 //--------------------------------------------------------------------+
