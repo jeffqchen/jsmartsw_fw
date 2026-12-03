@@ -48,8 +48,6 @@ enum {
 #define TINK_U5_UART_BAUD_RATE 9600
 #define TINK_U5_UART_CONFIG SERIAL_8N1
 
-#define TINK_UART_MESSAGE_WINDOW 1 //ms
-
 #define TINK_STATUS_UPDATE_INTERVAL (unsigned long)777  //ms
 #define TINK_SVS_KEEPALIVE_INTERVAL (unsigned long)1000   //ms
 #define TINK_UART_TIMEOUT 2000 //ms
