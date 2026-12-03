@@ -124,6 +124,7 @@ static char tinkTxLastCompletedLine[TINK_LINE_MAX_LENGTH] = {};
 static volatile uint8_t tinkTxLastCompletedSource = TINK_UART_PORT_TYPE_END;
 
 enum TinkStatusQueryType {
+  TINK_STATUS_QUERY_VERSION = -2,
   TINK_STATUS_QUERY_NONE = -1,
   TINK_STATUS_QUERY_MODEL = TINK_MSG_MODEL,
   TINK_STATUS_QUERY_INPUT = TINK_MSG_INPUT,
@@ -132,10 +133,13 @@ enum TinkStatusQueryType {
 
 // Core 0 publishes one pending status query; Core 1 clears it only after the
 // complete query line has been accepted by the transport.
-static std::atomic<int> tinkPendingStatusQuery(TINK_STATUS_QUERY_NONE);
+// Send the version probe first after transport initialization. It works around
+// the RetroTINK's first-command response quirk and is not a normal command.
+static std::atomic<int> tinkPendingStatusQuery(TINK_STATUS_QUERY_VERSION);
 
 static const char* tink_statusQueryCommand(int queryType) {
   switch (queryType) {
+    case TINK_STATUS_QUERY_VERSION: return TINK_UART_COMMAND_ECHO_VERSION;
     case TINK_STATUS_QUERY_MODEL: return TINK_UART_COMMAND_ECHO_MODEL;
     case TINK_STATUS_QUERY_INPUT: return TINK_UART_COMMAND_ECHO_INPUT;
     case TINK_STATUS_QUERY_OUTPUT: return TINK_UART_COMMAND_ECHO_OUTPUT;
@@ -360,7 +364,9 @@ static void tink_serviceTxQueue() {
       tinkHasTransmitted = true;
       if (pendingIsStatusQuery) {
         tinkTxCompletedStatusQueryCount++;
-        myTink.u1.lastStatusUpdateSendTime = millis();
+        if (pendingStatusQueryType != TINK_STATUS_QUERY_VERSION) {
+          myTink.u1.lastStatusUpdateSendTime = millis();
+        }
         int expectedQuery = pendingStatusQueryType;
         tinkPendingStatusQuery.compare_exchange_strong(
             expectedQuery, TINK_STATUS_QUERY_NONE,
@@ -394,7 +400,9 @@ static void tink_serviceTxQueue() {
       tinkHasTransmitted = true;
       if (pendingIsStatusQuery) {
         tinkTxCompletedStatusQueryCount++;
-        myTink.u5.lastStatusUpdateSendTime = millis();
+        if (pendingStatusQueryType != TINK_STATUS_QUERY_VERSION) {
+          myTink.u5.lastStatusUpdateSendTime = millis();
+        }
         int expectedQuery = pendingStatusQueryType;
         tinkPendingStatusQuery.compare_exchange_strong(
             expectedQuery, TINK_STATUS_QUERY_NONE,
@@ -795,13 +803,12 @@ static void tinkStateDigest() {
   } else {
     if (millis() - myTink.u5.lastMessageReceiveTime > TINK_UART_TIMEOUT)
     {
-      // No U1 + no U5 reply after the boot window means the device is OFF.
+      // U5 has no independent device-presence signal. Silence cannot
+      // distinguish a powered-off RetroTINK from an absent/disconnected one.
+      myTink.powerState = TINK_POWER_UNKNOWN;
       if (millis() - tinkPowerOnAttemptTime >
           ((RT4K_PRO_BOOT_TIME > RT4K_CE_BOOT_TIME) ? RT4K_PRO_BOOT_TIME : RT4K_CE_BOOT_TIME)) {
-        myTink.powerState = TINK_POWER_OFF;
         tinkPowerStateTransition = false;
-      } else {
-        myTink.powerState = TINK_POWER_UNKNOWN;
       }
     } else {
       // No U1 + U5 update
