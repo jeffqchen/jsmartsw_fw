@@ -96,6 +96,7 @@ static bool setupMode_initialEnter = true;
   static bool isSingleKeyPress(keypad_reading);
 
   static void routine_controller();
+  static void controller_processStateChange(const game_controller_data &, bool, unsigned long &);
   static void routine_keyboard();
 
   static void clearAllInputData();
@@ -825,6 +826,86 @@ static bool isSingleKeyPress(keypad_reading buttonReading)
 
 ///////////////////
 
+static void controller_processStateChange(const game_controller_data &data, bool controllerButtonPressed, unsigned long &controllerInitialRepeatWait)
+{
+    if (JSMARTSW_NORMAL_MODE == mainProgramMode)
+    {
+      //process dpad. Do up & down first so accidental left/right input will be ignored
+      if (data.dpad_up   ) {tink_remoteButtonSingle(String(TINK_IR_REMOTE_UP));}
+      if (data.dpad_down ) {tink_remoteButtonSingle(String(TINK_IR_REMOTE_DOWN));}
+      if (data.dpad_right) {tink_remoteButtonSingle(String(TINK_IR_REMOTE_RIGHT));}
+      if (data.dpad_left ) {tink_remoteButtonSingle(String(TINK_IR_REMOTE_LEFT));}
+
+      if (data.apad_north) {tink_cycleQuickTabsIncrease();}
+      if (data.apad_west ) {tink_cycleQuickTabsDecrease();}
+      if (data.apad_south) {tink_remoteButtonSingle(String(TINK_IR_REMOTE_OK));}
+      if (data.apad_east ) {tink_remoteButtonSingle(String(TINK_IR_REMOTE_BACK));}
+
+      if (data.button_select ) {tink_remoteButtonSingle(String(TINK_IR_REMOTE_DIAG));}
+      if (data.button_start  ) {tink_remoteButtonSingle(String(TINK_IR_REMOTE_MENU));}
+
+      if (data.button_l2 || data.button_r2)
+      {
+        if (data.button_l1 ) {cycleGswInputDown();}
+        if (data.button_r1 ) {cycleGswInputUp();}
+      }
+
+      if (data.button_l2 ) {}
+      if (data.button_r2 ) {}
+
+      if (data.button_l3) {gswMode_changeToAuto();}
+
+#ifndef DEBUG
+      if (data.button_r3)
+      {
+        if (NO_INPUT != gswCurrentInput)
+        {
+          setupModeInput = gswCurrentInput;
+          enterSetupMode();
+        }
+      }
+
+      #else
+        if (data.button_r3) {pico_setSaveDataDirty();}
+#endif
+
+      if (data.button_touchPadButton)  {tink_remoteButtonSingle( String(TINK_IR_REMOTE_PROF));}
+    } else if (JSMARTSW_SETUP_MODE == mainProgramMode)
+    {
+      // Directions
+      if (data.dpad_up   ) {screen_setupMode_iconSetCycleUp();}
+      if (data.dpad_down ) {screen_setupMode_iconSetCycleDown();}
+      if (data.dpad_right) {screen_setupMode_iconIdCycleUp();}
+      if (data.dpad_left ) {screen_setupMode_iconIdCycleDown();}
+
+      // Confirm button
+      if (data.apad_south)
+      {
+        screen_setupMode_confirmChoice();
+        exitSetupMode();
+      }
+
+      // Cancel button
+      if (data.apad_east ) {
+        exitSetupMode();
+      }
+
+      // Clear button
+      if (data.apad_north    ||    //PS
+          data.button_start  ||    //SwPro
+          data.button_l3       )   //Saturn
+      {
+        screen_setupMode_resetToDefault();
+        exitSetupMode();
+      }
+    }
+
+    if (true == controllerButtonPressed)
+    {
+      controllerInitialRepeatWait = millis();
+    }
+  }
+
 static void routine_controller()
 {
   ////////////////////////////////////////////////////////////////////////
@@ -866,88 +947,10 @@ static void routine_controller()
     if (JSMARTSW_SETUP_MODE == mainProgramMode)
     {
       setupMode_keepalive();
-      setupMode_initialEnter = false;
-    }
-  } else {
-    controllerButtonPressed = false;
-    controller_tickReset();
-  }
-
-  if (memcmp (&currentControllerData, &previousControllerData, sizeof(game_controller_data)))
+      setupMode_initialEnte  if (memcmp (&currentControllerData, &previousControllerData, sizeof(game_controller_data)))
   {
-    if (JSMARTSW_NORMAL_MODE == mainProgramMode)
-    {
-      //process dpad. Do up & down first so accidental left/right input will be ignored
-      if (currentControllerData.dpad_up   ) {tink_remoteButtonSingle(String(TINK_IR_REMOTE_UP));}
-      if (currentControllerData.dpad_down ) {tink_remoteButtonSingle(String(TINK_IR_REMOTE_DOWN));}
-      if (currentControllerData.dpad_right) {tink_remoteButtonSingle(String(TINK_IR_REMOTE_RIGHT));}
-      if (currentControllerData.dpad_left ) {tink_remoteButtonSingle(String(TINK_IR_REMOTE_LEFT));}
-
-      if (currentControllerData.apad_north) {tink_cycleQuickTabsIncrease();}
-      if (currentControllerData.apad_west ) {tink_cycleQuickTabsDecrease();}
-      if (currentControllerData.apad_south) {tink_remoteButtonSingle(String(TINK_IR_REMOTE_OK));}
-      if (currentControllerData.apad_east ) {tink_remoteButtonSingle(String(TINK_IR_REMOTE_BACK));}
-
-      if (currentControllerData.button_select ) {tink_remoteButtonSingle(String(TINK_IR_REMOTE_DIAG));}
-      if (currentControllerData.button_start  ) {tink_remoteButtonSingle(String(TINK_IR_REMOTE_MENU));}
-
-      if (currentControllerData.button_l2 || currentControllerData.button_r2)
-      {
-        if (currentControllerData.button_l1 ) {cycleGswInputDown();}
-        if (currentControllerData.button_r1 ) {cycleGswInputUp();}
-      }
-
-      if (currentControllerData.button_l2 ) {}
-      if (currentControllerData.button_r2 ) {}
-
-      if (currentControllerData.button_l3) {gswMode_changeToAuto();}
-
-#ifndef DEBUG
-      if (currentControllerData.button_r3)
-      {
-        if (NO_INPUT != gswCurrentInput)
-        {
-          setupModeInput = gswCurrentInput;
-          enterSetupMode();
-        }
-      }
-
-      #else
-        if (currentControllerData.button_r3) {pico_setSaveDataDirty();}
-#endif
-
-      if (currentControllerData.button_touchPadButton)  {tink_remoteButtonSingle( String(TINK_IR_REMOTE_PROF));}
-    } else if (JSMARTSW_SETUP_MODE == mainProgramMode)
-    {
-      // Directions
-      if (currentControllerData.dpad_up   ) {screen_setupMode_iconSetCycleUp();}
-      if (currentControllerData.dpad_down ) {screen_setupMode_iconSetCycleDown();}
-      if (currentControllerData.dpad_right) {screen_setupMode_iconIdCycleUp();}
-      if (currentControllerData.dpad_left ) {screen_setupMode_iconIdCycleDown();}
-
-      // Confirm button
-      if (currentControllerData.apad_south)
-      {
-        screen_setupMode_confirmChoice();
-        exitSetupMode();
-      }
-
-      // Cancel button
-      if (currentControllerData.apad_east ) {
-        exitSetupMode();
-      }
-
-      // Clear button
-      if (currentControllerData.apad_north    ||    //PS
-          currentControllerData.button_start  ||    //SwPro
-          currentControllerData.button_l3       )   //Saturn
-      {
-        screen_setupMode_resetToDefault();
-        exitSetupMode();
-      }
-    }
-
-    if (true == controllerButtonPressed)
+    controller_processStateChange(currentControllerData, controllerButtonPressed, controllerInitialRepeatWait);
+  }if (true == controllerButtonPressed)
     {
       controllerInitialRepeatWait = millis();
     }
