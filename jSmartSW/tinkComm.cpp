@@ -769,7 +769,7 @@ void routine_tinkCommunication() {
                       (unsigned long)tinkTxPendingLength,
                       (unsigned int)tinkTxLastCompletedSource,
                       tinkTxLastCompletedLine);
-    debugPort->printf("[CDC lifecycle] mount_cb=%lu mount_rt4k=%lu unmount_cb=%lu matched=%lu mismatch=%lu umount_done=%lu tx_cleanup=%lu last_mount_idx=%d last_unmount_idx=%d cached_idx=%d present=%u pending_unmount=%u\\n",
+    debugPort->printf("[CDC lifecycle] mount_cb=%lu mount_rt4k=%lu unmount_cb=%lu matched=%lu mismatch=%lu umount_done=%lu tx_cleanup=%lu last_mount_idx=%d last_unmount_idx=%d cached_idx=%d present=%u pending_unmount=%u\n",
                       (unsigned long)tinkCdcMountCallbackCount.load(std::memory_order_relaxed),
                       (unsigned long)tinkCdcMountRt4kCount.load(std::memory_order_relaxed),
                       (unsigned long)tinkCdcUnmountCallbackCount.load(std::memory_order_relaxed),
