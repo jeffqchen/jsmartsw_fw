@@ -5,7 +5,7 @@
 //Toggle Debug Mode
 ///////////////////
 
-//#define DEBUG
+#define DEBUG
 
 ///////////////////
 
@@ -22,7 +22,7 @@
   //#define INJECT_FAKE_DATA
 
   //#define TINK_DBG
-  //#define TINK_UART_DBG
+  #define TINK_UART_DBG
   //#define TINK_STATE_DBG
   //#define TINK_PWR_DBG
   //#define CDC_DBG
