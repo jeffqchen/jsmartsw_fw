@@ -982,7 +982,7 @@ static void routine_controller()
 
   // This also applies the existing mouse timeout to Core 0's consumer copy.
   currentControllerData = controller_currentReading();
-  if (memcmp(&currentControllerData, &previousControllerData, sizeof(game_controller_data)))
+  if (!controller_stateEqual(currentControllerData, previousControllerData))
   {
     processControllerState(currentControllerData);
   }
