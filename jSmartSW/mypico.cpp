@@ -966,7 +966,7 @@ static void routine_controller()
       controller_tickReset();
     }
 
-    if (memcmp(&currentControllerData, &previousControllerData, sizeof(game_controller_data)))
+    if (!controller_stateEqual(currentControllerData, previousControllerData))
     {
       controller_processStateChange(controllerButtonPressed, controllerInitialRepeatWait);
       previousControllerData = currentControllerData;
