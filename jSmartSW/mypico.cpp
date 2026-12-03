@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include "pico/multicore.h"
 #include "hardware/flash.h"
+#include "hardware/structs/watchdog.h"
 
 #include "mypico.h"
 #include "tinkComm.h"
@@ -162,13 +163,28 @@ void jsmartsw_core1Setup()
   debugPort->println("\n=[ jSmartSW Debug ]=");
   debugPort->flush();
 
-  if (watchdog_enable_caused_reboot())
+  // Capture reset diagnostics before watchdog_enable() or other initialization
+  // can change watchdog state. The scratch value helps distinguish an SDK
+  // watchdog_enable() timeout from other reset paths.
+  const uint32_t resetReason = watchdog_hw->reason;
+  const uint32_t watchdogScratch4 = watchdog_hw->scratch[4];
+  const bool watchdogReset = watchdog_caused_reboot();
+  const bool watchdogEnableReset = watchdog_enable_caused_reboot();
+
+  debugPort->println(
+    "[JSW_DBG] Reset diagnostics: reason=0x" + String(resetReason, HEX) +
+    " scratch4=0x" + String(watchdogScratch4, HEX) +
+    " watchdog=" + String(watchdogReset ? "1" : "0") +
+    " watchdog_enable=" + String(watchdogEnableReset ? "1" : "0"));
+  debugPort->flush();
+
+  if (watchdogEnableReset)
   {
     debugPort->println("[JSW_DBG] Last restarted by Watchdog_Enable");
     debugPort->flush();
   }
 
-  if (watchdog_caused_reboot())
+  if (watchdogReset)
   {
     debugPort->println("[JSW_DBG] Last restarted by Watchdog");
     debugPort->flush();
