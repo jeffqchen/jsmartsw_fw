@@ -143,7 +143,12 @@ static const char* tink_statusQueryCommand(int queryType) {
 }
 
 static bool tink_commandAllowedNow(const char* command) {
-  if (strcmp(command, TINK_UART_COMMAND_POWER_ON_FROM_SLEEP) == 0) {
+  const size_t wakeCommandLength = sizeof(TINK_UART_COMMAND_POWER_ON_FROM_SLEEP) - 1;
+  const bool isWakeCommand =
+      strncmp(command, TINK_UART_COMMAND_POWER_ON_FROM_SLEEP, wakeCommandLength) == 0 &&
+      (command[wakeCommandLength] == '\0' || command[wakeCommandLength] == '\r');
+
+  if (isWakeCommand) {
     // The wake command is the sole command allowed while power is not ON.
     return myTink.powerState != TINK_POWER_ON;
   }
