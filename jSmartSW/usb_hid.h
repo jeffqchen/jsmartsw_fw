@@ -125,6 +125,7 @@ typedef struct {
 //external
 void routine_updateControllerReading();
 
+bool controller_stateEqual(const game_controller_data &a, const game_controller_data &b);
 bool controller_stateQueueInit();
 bool controller_stateQueueTryRead(game_controller_data *reading);
 game_controller_data controller_currentReading();
