@@ -236,6 +236,18 @@ void jsmartsw_core2Setup()
   #endif
 
   controller_init_deviceRegister();
+
+  // Initialize the Core 1 -> Core 0 controller handoff before USB callbacks
+  // can begin producing reports.
+  if (!controller_stateQueueInit())
+  {
+    #ifdef DEBUG
+      debugPort->println("[HID] Failed to initialize controller state queue!");
+      debugPort->flush();
+    #endif
+    while (true) delay(100);
+  }
+
   tink_uartInit();
   usbHost_init();
 
@@ -909,55 +921,74 @@ static void controller_processStateChange(bool controllerButtonPressed, unsigned
 static void routine_controller()
 {
   ////////////////////////////////////////////////////////////////////////
-  //controller logic
-  bool controllerButtonPressed = false;
+  // Drain every queued state transition in order. Repeat/hold processing
+  // remains a once-per-loop operation using the final state.
+  bool controllerStateChanged = false;
 
   static unsigned long controllerInitialRepeatWait = 0;
   static unsigned long controllerLastRepeatTime = 0;
 
-  currentControllerData = controller_currentReading();
-
-  if  ( currentControllerData.dpad_up       ||
-        currentControllerData.dpad_down     ||
-        currentControllerData.dpad_right    ||
-        currentControllerData.dpad_left     ||
-
-        currentControllerData.apad_north    ||
-        currentControllerData.apad_west     ||
-        currentControllerData.apad_south    ||
-        currentControllerData.apad_east     ||
-
-        currentControllerData.button_select ||
-        currentControllerData.button_start  ||
-        currentControllerData.button_home   ||
-
-        currentControllerData.button_l1     ||
-        currentControllerData.button_r1     ||
-        currentControllerData.button_l2     ||
-        currentControllerData.button_r2     ||
-        currentControllerData.button_l3     ||
-        currentControllerData.button_r3     ||
-        
-        currentControllerData.button_touchPadButton
-      )
+  auto processControllerState = [&](const game_controller_data &newState)
   {
-    controllerButtonPressed = true;
-    currentActiveControl = currentControllerData.controllerType;
+    bool controllerButtonPressed = false;
+    currentControllerData = newState;
 
-    if (JSMARTSW_SETUP_MODE == mainProgramMode)
+    if  ( currentControllerData.dpad_up       ||
+          currentControllerData.dpad_down     ||
+          currentControllerData.dpad_right    ||
+          currentControllerData.dpad_left     ||
+          currentControllerData.apad_north    ||
+          currentControllerData.apad_west     ||
+          currentControllerData.apad_south    ||
+          currentControllerData.apad_east     ||
+          currentControllerData.button_select ||
+          currentControllerData.button_start  ||
+          currentControllerData.button_home   ||
+          currentControllerData.button_l1     ||
+          currentControllerData.button_r1     ||
+          currentControllerData.button_l2     ||
+          currentControllerData.button_r2     ||
+          currentControllerData.button_l3     ||
+          currentControllerData.button_r3     ||
+          currentControllerData.button_touchPadButton )
     {
-      setupMode_keepalive();
-      setupMode_initialEnter = false;
+      controllerButtonPressed = true;
+      currentActiveControl = currentControllerData.controllerType;
+
+      if (JSMARTSW_SETUP_MODE == mainProgramMode)
+      {
+        setupMode_keepalive();
+        setupMode_initialEnter = false;
+      }
     }
-  } else {
-    controllerButtonPressed = false;
-    controller_tickReset();
+    else
+    {
+      controller_tickReset();
+    }
+
+    if (memcmp(&currentControllerData, &previousControllerData, sizeof(game_controller_data)))
+    {
+      controller_processStateChange(controllerButtonPressed, controllerInitialRepeatWait);
+      previousControllerData = currentControllerData;
+      controllerStateChanged = true;
+    }
+  };
+
+  game_controller_data queuedState;
+  while (controller_stateQueueTryRead(&queuedState))
+  {
+    processControllerState(queuedState);
   }
 
-  if (memcmp (&currentControllerData, &previousControllerData, sizeof(game_controller_data)))
+  // This also applies the existing mouse timeout to Core 0's consumer copy.
+  currentControllerData = controller_currentReading();
+  if (memcmp(&currentControllerData, &previousControllerData, sizeof(game_controller_data)))
   {
-    controller_processStateChange(controllerButtonPressed, controllerInitialRepeatWait);
-  } else {
+    processControllerState(currentControllerData);
+  }
+
+  if (!controllerStateChanged)
+  {
     if ((millis() - controllerLastRepeatTime > CONTROLLER_REPEAT_INTERVAL) &&
         (millis() - controllerInitialRepeatWait > CONTROLLER_REPEAT_WAIT))
     {
@@ -990,23 +1021,23 @@ static void routine_controller()
         }
 
         //home button to turn on RT4K is a hold action
-        if (currentControllerData.button_home   ) { tink_remoteWakeFromSleep();
-                                                    controllerInitialRepeatWait = millis();}
-      } else if (JSMARTSW_SETUP_MODE == mainProgramMode)
+        if (currentControllerData.button_home)
+        {
+          tink_remoteWakeFromSleep();
+          controllerInitialRepeatWait = millis();
+        }
+      }
+      else if (JSMARTSW_SETUP_MODE == mainProgramMode)
       {
         if (currentControllerData.dpad_right) {screen_setupMode_iconIdCycleUp();}   else
         if (currentControllerData.dpad_left)  {screen_setupMode_iconIdCycleDown();} else
-        if (currentControllerData.dpad_up   ) {screen_setupMode_iconSetCycleUp();}  else
-        if (currentControllerData.dpad_down ) {screen_setupMode_iconSetCycleDown();}
-
-        //setupMode_keepalive();
+        if (currentControllerData.dpad_up)    {screen_setupMode_iconSetCycleUp();}  else
+        if (currentControllerData.dpad_down)  {screen_setupMode_iconSetCycleDown();}
       }
 
       controllerLastRepeatTime = millis();
     }
   }
-
-  previousControllerData = currentControllerData;
 
   controller_housekeepingRoutine();
 }
