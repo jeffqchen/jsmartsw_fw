@@ -137,6 +137,11 @@ enum TinkStatusQueryType {
 // the RetroTINK's first-command response quirk and is not a normal command.
 static std::atomic<int> tinkPendingStatusQuery(TINK_STATUS_QUERY_VERSION);
 
+// Cache the RetroTINK CDC interface identity at mount time. TinyUSB may
+// already have discarded its interface/device descriptors by the unmount callback.
+static std::atomic<int> tinkRt4kCdcInterfaceIndex(-1);
+static std::atomic<uint8_t> tinkRt4kUsbDeviceAddress(0);
+
 // Set by the U1 unmount callback; consumed by the Core 1 TX service.
 static std::atomic<bool> tinkU1UnmountPending(false);
 
@@ -1031,7 +1036,7 @@ void usb_restartUsbHost() {
   tusb_init(USB_NATIVE_HOST_ROOT_PORT, &dev_init);
 }
 
-static bool isCdcDeviceRt4k(uint8_t idx) {
+static bool isCdcDeviceRt4k(uint8_t idx, uint8_t* deviceAddress = nullptr) {
   tuh_itf_info_t info;
   uint16_t vid, pid;
 
@@ -1039,6 +1044,9 @@ static bool isCdcDeviceRt4k(uint8_t idx) {
   tuh_vid_pid_get(info.daddr, &vid, &pid);
 
   if (TINK_USB_VID == vid && TINK_USB_PID == pid) {
+    if (deviceAddress != nullptr) {
+      *deviceAddress = info.daddr;
+    }
 #ifdef CDC_DBG
     debugPort->println("[CDC] CDC device is RT4K");
 #endif
@@ -1079,10 +1087,14 @@ void tuh_cdc_mount_cb(uint8_t idx) {
   debugPort->println("[CDC] Device Vid: " + String(vid, HEX) + ", Pid: " + String(pid, HEX));
 #endif
 
-  // bind cdcUart object to this interface index
-  if (isCdcDeviceRt4k(idx)) {
+  // Identify the device while its descriptors are valid, then retain its
+  // interface identity for the later unmount callback.
+  uint8_t deviceAddress = 0;
+  if (isCdcDeviceRt4k(idx, &deviceAddress)) {
     cdcUart.mount(idx);
     cdcUart.begin(TINK_USBC_UART_BAUD_RATE_DEFAULT);
+    tinkRt4kUsbDeviceAddress.store(deviceAddress, std::memory_order_release);
+    tinkRt4kCdcInterfaceIndex.store(idx, std::memory_order_release);
     tinkPendingInterfaceNotification.store(
         TINK_UART_PORT_TYPE_USBC, std::memory_order_release);
 
@@ -1098,24 +1110,34 @@ void tuh_cdc_mount_cb(uint8_t idx) {
   }
 }
 
-// Invoked when a device with CDC interface is unmounted
+// Invoked when a device with CDC interface is unmounted. Do not query TinyUSB
+// descriptors here: the device/interface state may already have been destroyed.
 void tuh_cdc_umount_cb(uint8_t idx) {
-  if (isCdcDeviceRt4k(idx)) {
-    tinkPendingInterfaceNotification.store(
-        TINK_UART_PORT_TYPE_HD15, std::memory_order_release);
-    //cdcUart.end();
-    cdcUart.umount(idx);
+  int expectedIndex = idx;
+  if (tinkRt4kCdcInterfaceIndex.compare_exchange_strong(
+          expectedIndex, -1,
+          std::memory_order_acq_rel, std::memory_order_acquire)) {
+    const uint8_t deviceAddress =
+        tinkRt4kUsbDeviceAddress.exchange(0, std::memory_order_acq_rel);
+    (void)deviceAddress; // Retained for diagnostics/future identity checks.
 
-    tinkActivitySet();
-
+    // Publish the fallback immediately, before touching the CDC class object.
     myTink.u1.portPresent = false;
     myTink.activeUartPort = TINK_UART_PORT_TYPE_HD15;
+    myTink.powerState = TINK_POWER_UNKNOWN;
+    tinkPendingInterfaceNotification.store(
+        TINK_UART_PORT_TYPE_HD15, std::memory_order_release);
+
     // Defer TX-state and FIFO cleanup to the Core 1 transport service.
     tinkU1UnmountPending.store(true, std::memory_order_release);
     u1lowerBaudRateSet = u1BaudRateChangeStep1 = u1BaudRateChangeStep2 = false;
+    tinkActivitySet();
+
+    // The cached interface index is sufficient to unmount our CDC object.
+    cdcUart.umount(idx);
 
 #ifdef CDC_DBG
-    debugPort->println("[CDC] cdcUart is unmounted");
+    debugPort->println("[CDC] Cached RetroTINK interface unmounted; falling back to U5");
 #endif
   }
 }
