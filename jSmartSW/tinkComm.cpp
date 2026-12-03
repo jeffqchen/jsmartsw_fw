@@ -140,6 +140,9 @@ static std::atomic<int> tinkPendingStatusQuery(TINK_STATUS_QUERY_VERSION);
 // Set by the U1 unmount callback; consumed by the Core 1 TX service.
 static std::atomic<bool> tinkU1UnmountPending(false);
 
+// USB callbacks run on Core 1; UI/String updates must be deferred to Core 0.
+static std::atomic<int> tinkPendingInterfaceNotification(-1);
+
 static const char* tink_statusQueryCommand(int queryType) {
   switch (queryType) {
     case TINK_STATUS_QUERY_VERSION: return TINK_UART_COMMAND_ECHO_VERSION;
@@ -704,6 +707,16 @@ void routine_tinkU5Transport() {
 }
 void routine_tinkCommunication() {
 
+  // screen_setCommandTextUpdate() mutates a global Arduino String also read
+  // by the screen renderer. Keep that operation on the application core.
+  const int interfaceNotification =
+      tinkPendingInterfaceNotification.exchange(-1, std::memory_order_acq_rel);
+  if (interfaceNotification == TINK_UART_PORT_TYPE_USBC) {
+    tink_notifyUsbcConnected();
+  } else if (interfaceNotification == TINK_UART_PORT_TYPE_HD15) {
+    tink_notifyUsbcDisonnected();
+  }
+
 #ifndef TINK_SWITCH_TO_SLOW_BAUD
   if (true == myTink.u1.portPresent)
   {
@@ -1070,7 +1083,8 @@ void tuh_cdc_mount_cb(uint8_t idx) {
   if (isCdcDeviceRt4k(idx)) {
     cdcUart.mount(idx);
     cdcUart.begin(TINK_USBC_UART_BAUD_RATE_DEFAULT);
-    tink_notifyUsbcConnected();
+    tinkPendingInterfaceNotification.store(
+        TINK_UART_PORT_TYPE_USBC, std::memory_order_release);
 
     tinkActivitySet();
 
@@ -1087,7 +1101,8 @@ void tuh_cdc_mount_cb(uint8_t idx) {
 // Invoked when a device with CDC interface is unmounted
 void tuh_cdc_umount_cb(uint8_t idx) {
   if (isCdcDeviceRt4k(idx)) {
-    tink_notifyUsbcDisonnected();
+    tinkPendingInterfaceNotification.store(
+        TINK_UART_PORT_TYPE_HD15, std::memory_order_release);
     //cdcUart.end();
     cdcUart.umount(idx);
 
