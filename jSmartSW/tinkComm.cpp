@@ -358,6 +358,7 @@ static void tink_serviceTxQueue() {
       tinkLastTxTime = myTink.u1.lastMessageSendTime;
       tinkHasTransmitted = true;
       if (pendingIsStatusQuery) {
+        myTink.u1.lastStatusUpdateSendTime = millis();
         int expectedQuery = pendingStatusQueryType;
         tinkPendingStatusQuery.compare_exchange_strong(
             expectedQuery, TINK_STATUS_QUERY_NONE,
@@ -390,6 +391,7 @@ static void tink_serviceTxQueue() {
       tinkLastTxTime = myTink.u5.lastMessageSendTime;
       tinkHasTransmitted = true;
       if (pendingIsStatusQuery) {
+        myTink.u5.lastStatusUpdateSendTime = millis();
         int expectedQuery = pendingStatusQueryType;
         tinkPendingStatusQuery.compare_exchange_strong(
             expectedQuery, TINK_STATUS_QUERY_NONE,
@@ -485,40 +487,39 @@ void tinkSendStatusUpdateRequest()
 {
   static int tinkUpdateMsgIndex = TINK_STATUS_QUERY_MODEL;
 
-  // Polling is independent of power state and never consumes command FIFO
-  // capacity. Only one query may be pending/in-flight at a time.
+  // Schedule only when the previous query has actually been transmitted and
+  // the interval has elapsed. A pending query occupies the single slot.
   if (TINK_UART_PORT_TYPE_USBC == myTink.activeUartPort)
   {
-    if (millis() - myTink.u1.lastStatusUpdateSendTime > TINK_STATUS_UPDATE_INTERVAL)
+    if (millis() - myTink.u1.lastStatusUpdateSendTime > TINK_STATUS_UPDATE_INTERVAL &&
+        tinkPendingStatusQuery.load(std::memory_order_acquire) == TINK_STATUS_QUERY_NONE)
     {
-      myTink.u1.lastStatusUpdateSendTime = millis();
-#ifdef TINK_UART_DBG
-      debugPort->println("[U1] Scheduling status update request");
-#endif
       int expectedQuery = TINK_STATUS_QUERY_NONE;
       if (tinkPendingStatusQuery.compare_exchange_strong(
               expectedQuery, tinkUpdateMsgIndex,
               std::memory_order_release, std::memory_order_relaxed)) {
+#ifdef TINK_UART_DBG
+        debugPort->println("[U1] Scheduling status update request");
+#endif
         tinkUpdateMsgIndex = (tinkUpdateMsgIndex + 1) % TINK_MSG_END;
       }
     }
   } else {
-    if (millis() - myTink.u5.lastStatusUpdateSendTime > TINK_STATUS_UPDATE_INTERVAL)
+    if (millis() - myTink.u5.lastStatusUpdateSendTime > TINK_STATUS_UPDATE_INTERVAL &&
+        tinkPendingStatusQuery.load(std::memory_order_acquire) == TINK_STATUS_QUERY_NONE)
     {
-      myTink.u5.lastStatusUpdateSendTime = millis();
-#ifdef TINK_UART_DBG
-      debugPort->println("[U5] Scheduling status update request");
-#endif
       int expectedQuery = TINK_STATUS_QUERY_NONE;
       if (tinkPendingStatusQuery.compare_exchange_strong(
               expectedQuery, tinkUpdateMsgIndex,
               std::memory_order_release, std::memory_order_relaxed)) {
+#ifdef TINK_UART_DBG
+        debugPort->println("[U5] Scheduling status update request");
+#endif
         tinkUpdateMsgIndex = (tinkUpdateMsgIndex + 1) % TINK_MSG_END;
       }
     }
   }
 }
-
 int extractNumber(const char* msg, int offset)
 {
   int result = 99;
