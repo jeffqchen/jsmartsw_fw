@@ -825,56 +825,8 @@ static bool isSingleKeyPress(keypad_reading buttonReading)
 
 ///////////////////
 
-static void routine_controller()
+static void controller_processStateChange(bool controllerButtonPressed, unsigned long &controllerInitialRepeatWait)
 {
-  ////////////////////////////////////////////////////////////////////////
-  //controller logic
-  bool controllerButtonPressed = false;
-
-  static unsigned long controllerInitialRepeatWait = 0;
-  static unsigned long controllerLastRepeatTime = 0;
-
-  currentControllerData = controller_currentReading();
-
-  if  ( currentControllerData.dpad_up       ||
-        currentControllerData.dpad_down     ||
-        currentControllerData.dpad_right    ||
-        currentControllerData.dpad_left     ||
-
-        currentControllerData.apad_north    ||
-        currentControllerData.apad_west     ||
-        currentControllerData.apad_south    ||
-        currentControllerData.apad_east     ||
-
-        currentControllerData.button_select ||
-        currentControllerData.button_start  ||
-        currentControllerData.button_home   ||
-
-        currentControllerData.button_l1     ||
-        currentControllerData.button_r1     ||
-        currentControllerData.button_l2     ||
-        currentControllerData.button_r2     ||
-        currentControllerData.button_l3     ||
-        currentControllerData.button_r3     ||
-        
-        currentControllerData.button_touchPadButton
-      )
-  {
-    controllerButtonPressed = true;
-    currentActiveControl = currentControllerData.controllerType;
-
-    if (JSMARTSW_SETUP_MODE == mainProgramMode)
-    {
-      setupMode_keepalive();
-      setupMode_initialEnter = false;
-    }
-  } else {
-    controllerButtonPressed = false;
-    controller_tickReset();
-  }
-
-  if (memcmp (&currentControllerData, &previousControllerData, sizeof(game_controller_data)))
-  {
     if (JSMARTSW_NORMAL_MODE == mainProgramMode)
     {
       //process dpad. Do up & down first so accidental left/right input will be ignored
@@ -951,6 +903,60 @@ static void routine_controller()
     {
       controllerInitialRepeatWait = millis();
     }
+  
+}
+
+static void routine_controller()
+{
+  ////////////////////////////////////////////////////////////////////////
+  //controller logic
+  bool controllerButtonPressed = false;
+
+  static unsigned long controllerInitialRepeatWait = 0;
+  static unsigned long controllerLastRepeatTime = 0;
+
+  currentControllerData = controller_currentReading();
+
+  if  ( currentControllerData.dpad_up       ||
+        currentControllerData.dpad_down     ||
+        currentControllerData.dpad_right    ||
+        currentControllerData.dpad_left     ||
+
+        currentControllerData.apad_north    ||
+        currentControllerData.apad_west     ||
+        currentControllerData.apad_south    ||
+        currentControllerData.apad_east     ||
+
+        currentControllerData.button_select ||
+        currentControllerData.button_start  ||
+        currentControllerData.button_home   ||
+
+        currentControllerData.button_l1     ||
+        currentControllerData.button_r1     ||
+        currentControllerData.button_l2     ||
+        currentControllerData.button_r2     ||
+        currentControllerData.button_l3     ||
+        currentControllerData.button_r3     ||
+        
+        currentControllerData.button_touchPadButton
+      )
+  {
+    controllerButtonPressed = true;
+    currentActiveControl = currentControllerData.controllerType;
+
+    if (JSMARTSW_SETUP_MODE == mainProgramMode)
+    {
+      setupMode_keepalive();
+      setupMode_initialEnter = false;
+    }
+  } else {
+    controllerButtonPressed = false;
+    controller_tickReset();
+  }
+
+  if (memcmp (&currentControllerData, &previousControllerData, sizeof(game_controller_data)))
+  {
+    controller_processStateChange(controllerButtonPressed, controllerInitialRepeatWait);
   } else {
     if ((millis() - controllerLastRepeatTime > CONTROLLER_REPEAT_INTERVAL) &&
         (millis() - controllerInitialRepeatWait > CONTROLLER_REPEAT_WAIT))
