@@ -182,6 +182,7 @@ static void tink_serviceTxQueue() {
   if (myTink.u1.portPresent) {
     if (myTink.u1Uart->availableForWrite()) {
       myTink.u1Uart->println(pendingLine.text);
+      myTink.u1Uart->flush();
       myTink.u1.lastMessageSendTime = millis();
       tinkLastTxTime = myTink.u1.lastMessageSendTime;
       tinkHasTransmitted = true;
@@ -189,6 +190,7 @@ static void tink_serviceTxQueue() {
     }
   } else if (myTink.u5Uart->availableForWrite()) {
     myTink.u5Uart->println(pendingLine.text);
+    myTink.u5Uart->flush();
     myTink.u5.lastMessageSendTime = millis();
     tinkLastTxTime = myTink.u5.lastMessageSendTime;
     tinkHasTransmitted = true;
