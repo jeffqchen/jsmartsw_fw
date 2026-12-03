@@ -237,6 +237,9 @@ static void tink_serviceTxQueue() {
       tinkTxPendingOffset = pendingOffset;
     }
     if (pendingOffset == pendingLength) {
+      // TinyUSB host CDC buffers writes until explicitly flushed. Start the
+      // USB transfer now that this complete CRLF-terminated line is queued.
+      transport->flush();
       myTink.u1.lastMessageSendTime = millis();
       tinkTxCompletedU1Count++;
       memcpy(tinkTxLastCompletedLine, pendingFrame, pendingLength - 2);
