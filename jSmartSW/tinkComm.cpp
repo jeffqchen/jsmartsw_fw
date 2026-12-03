@@ -246,6 +246,12 @@ static void tink_serviceTxQueue() {
   static bool pendingIsStatusQuery = false;
   static int pendingStatusQueryType = TINK_STATUS_QUERY_NONE;
 
+  // If a status query arrives before a command's first byte is sent, defer
+  // that untouched command so the query can take priority without reordering it.
+  static char deferredCommand[TINK_LINE_MAX_LENGTH];
+  static size_t deferredCommandLength = 0;
+  static bool hasDeferredCommand = false;
+
   if (!hasPendingFrame) {
     // Status polling has strict priority over the normal command FIFO.
     const int statusQuery = tinkPendingStatusQuery.load(std::memory_order_acquire);
@@ -256,6 +262,14 @@ static void tink_serviceTxQueue() {
       memcpy(pendingFrame, statusCommand, pendingLength);
       pendingIsStatusQuery = true;
       pendingStatusQueryType = statusQuery;
+    } else if (hasDeferredCommand) {
+      // The deferred command predates anything still in the FIFO.
+      pendingLength = deferredCommandLength;
+      memcpy(pendingFrame, deferredCommand, pendingLength);
+      hasDeferredCommand = false;
+      deferredCommandLength = 0;
+      pendingIsStatusQuery = false;
+      pendingStatusQueryType = TINK_STATUS_QUERY_NONE;
     } else {
       TinkTxLine line;
       bool foundEligibleCommand = false;
@@ -281,6 +295,21 @@ static void tink_serviceTxQueue() {
     pendingFrameStarted = false;
     hasPendingFrame = true;
     tinkTxHasPendingFrame = true;
+  }
+
+  // A newly pending status query may overtake a command only if no byte
+  // of that command has reached the transport. Preserve the command for later.
+  if (!pendingIsStatusQuery && !pendingFrameStarted &&
+      tinkPendingStatusQuery.load(std::memory_order_acquire) != TINK_STATUS_QUERY_NONE) {
+    deferredCommandLength = pendingLength - 2;
+    memcpy(deferredCommand, pendingFrame, deferredCommandLength);
+    deferredCommand[deferredCommandLength] = '\0';
+    hasDeferredCommand = true;
+    hasPendingFrame = false;
+    tinkTxHasPendingFrame = false;
+    tinkTxPendingOffset = 0;
+    tinkTxPendingLength = 0;
+    return;
   }
 
   // A command may have become ineligible while waiting for transport space.
