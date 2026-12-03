@@ -50,10 +50,10 @@ bool mouse_is_hardware(uint8_t dev_addr, uint8_t instance)
 
 bool mouse_is_registeredInstance(uint8_t dev_addr, uint8_t instance)
 {
-  return (  mouse_is_hardware(dev_addr, instance) &&
-            dev_addr == registeredDaddr           &&
-            instance == registeredInstance        &&
-            deviceMounted                         );
+  // Core 0 timeout processing uses this check, so rely on the mount-time cache.
+  return (  dev_addr == registeredDaddr     &&
+            instance == registeredInstance  &&
+            deviceMounted                   );
 }
 
 void process_mouse(uint8_t const* report, uint16_t len, uint8_t dev_addr, uint8_t instance)
