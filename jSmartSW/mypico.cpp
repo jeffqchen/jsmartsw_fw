@@ -22,6 +22,11 @@
 static bool core1SetupFinish = false;
 static bool core2SetupFinish = false;
 static bool stopCore2 = false;
+
+// Progress counters written by their respective hardware cores.
+// jsmartsw_core1Loop() runs on hardware Core 0; jsmartsw_core2Loop() on Core 1.
+static volatile uint32_t hardwareCore0Heartbeat = 0;
+static volatile uint32_t hardwareCore1Heartbeat = 0;
 static bool restartCore2 = false;
 static bool core2LoopFinished = false;
 
@@ -139,6 +144,7 @@ static bool setupMode_initialEnter = true;
 
   static void picoLedInit();
   static void keypadBootCheck();
+  static void routine_watchdogSupervisor();
 //////////// END OF FUNCTION PROTOTYPES ////////////
 
 ////////////////////////////////////////
@@ -302,15 +308,11 @@ void jsmartsw_core1Loop()
   routine_writeSaveDataToFlash();
 
   
-  //Feed the dog
-  /*
-  if (true == core2LoopFinished)
-  {
-    watchdog_update();
-    core2LoopFinished = false;
-  }
-  */
-  watchdog_update();
+  // Check that both hardware cores have made progress before feeding the watchdog.
+  routine_watchdogSupervisor();
+
+  // This loop runs on hardware Core 0.
+  hardwareCore0Heartbeat++;
 }
 
 void jsmartsw_core2Loop()
@@ -358,7 +360,45 @@ void jsmartsw_core2Loop()
   #endif
   }
 
+  // This loop runs on hardware Core 1.
+  hardwareCore1Heartbeat++;
   core2LoopFinished = true;
+}
+
+////////////////////////////////////////
+// Watchdog supervision
+////////////////////////////////////////
+
+static void routine_watchdogSupervisor()
+{
+  static uint32_t lastCheckTime = 0;
+  static uint32_t lastCore0Heartbeat = 0;
+  static uint32_t lastCore1Heartbeat = 0;
+
+  const uint32_t now = millis();
+  if (now - lastCheckTime < PICO_WATCHDOG_CHECK_INTERVAL)
+  {
+    return;
+  }
+  lastCheckTime = now;
+
+  // Aligned 32-bit reads/writes are atomic on the RP2040. Each counter has
+  // exactly one writer: the core whose progress it represents.
+  const uint32_t currentCore0Heartbeat = hardwareCore0Heartbeat;
+  const uint32_t currentCore1Heartbeat = hardwareCore1Heartbeat;
+
+  const bool core0Progressed = (currentCore0Heartbeat != lastCore0Heartbeat);
+  const bool core1Progressed = (currentCore1Heartbeat != lastCore1Heartbeat);
+
+  lastCore0Heartbeat = currentCore0Heartbeat;
+  lastCore1Heartbeat = currentCore1Heartbeat;
+
+  // Never feed the watchdog unless both cores have progressed since the
+  // previous supervision check. If either core stalls, the watchdog expires.
+  if (core0Progressed && core1Progressed)
+  {
+    watchdog_update();
+  }
 }
 
 ////////////////////////////////////////
