@@ -107,48 +107,14 @@ static int setupMode_transitionPanel_posX = SETUPMODE_TRANSITION_PANEL_POSITION_
 
 void screen_init()
 {
-#ifdef DEBUG
-  debugPort->println("[SCREEN_INIT] Starting");
-  debugPort->flush();
-#endif
-
   inputNumberCustomizationData = pico_getIconCustomizationDataPointer();
   screenOrientation = pico_getScreenOrientation();
 
   // Initialize display
-#ifdef DEBUG
-  debugPort->println("[SCREEN_INIT] Starting bufferA.setRotation()");
-  debugPort->flush();
-#endif
   bufferA.setRotation(screenOrientation);
-#ifdef DEBUG
-  debugPort->println("[SCREEN_INIT] Finished bufferA.setRotation()");
-  debugPort->flush();
-
-  debugPort->println("[SCREEN_INIT] Starting first ssd1306_command()");
-  debugPort->flush();
-#endif
   bufferA.ssd1306_command(SSD1306_SETCONTRAST);
-#ifdef DEBUG
-  debugPort->println("[SCREEN_INIT] Finished first ssd1306_command()");
-  debugPort->flush();
-
-  debugPort->println("[SCREEN_INIT] Starting second ssd1306_command()");
-  debugPort->flush();
-#endif
   bufferA.ssd1306_command(0xff);
-#ifdef DEBUG
-  debugPort->println("[SCREEN_INIT] Finished second ssd1306_command()");
-  debugPort->flush();
-
-  debugPort->println("[SCREEN_INIT] Starting bufferA.begin()");
-  debugPort->flush();
-#endif
   bufferA.begin(SSD1306_SWITCHCAPVCC, SCREEN_ADDRESS);
-#ifdef DEBUG
-  debugPort->println("[SCREEN_INIT] Finished bufferA.begin()");
-  debugPort->flush();
-#endif
 
   /*
   Double buffer
