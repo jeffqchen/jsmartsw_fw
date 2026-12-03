@@ -23,7 +23,7 @@
 
   //#define TINK_DBG
   #define TINK_UART_DBG
-  ////#define TINK_STATE_DBG  // Disabled: noisy repeated state logging can stall Core 0
+  //#define TINK_STATE_DBG  // Disabled: noisy repeated state logging can stall Core 0
   //#define TINK_PWR_DBG
   //#define CDC_DBG
 
