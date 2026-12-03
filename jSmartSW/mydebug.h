@@ -23,6 +23,7 @@
 
   //#define TINK_DBG
   #define TINK_UART_DBG
+  //#define UART_QUEUE_DBG  // RX/TX FIFO statistics
   //#define TINK_STATE_DBG  // Disabled: noisy repeated state logging can stall Core 0
   //#define TINK_PWR_DBG
   //#define CDC_DBG
