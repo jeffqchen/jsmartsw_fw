@@ -364,9 +364,7 @@ static void tink_serviceTxQueue() {
       tinkHasTransmitted = true;
       if (pendingIsStatusQuery) {
         tinkTxCompletedStatusQueryCount++;
-        if (pendingStatusQueryType != TINK_STATUS_QUERY_VERSION) {
-          myTink.u1.lastStatusUpdateSendTime = millis();
-        }
+        myTink.u1.lastStatusUpdateSendTime = millis();
         int expectedQuery = pendingStatusQueryType;
         tinkPendingStatusQuery.compare_exchange_strong(
             expectedQuery, TINK_STATUS_QUERY_NONE,
@@ -400,9 +398,7 @@ static void tink_serviceTxQueue() {
       tinkHasTransmitted = true;
       if (pendingIsStatusQuery) {
         tinkTxCompletedStatusQueryCount++;
-        if (pendingStatusQueryType != TINK_STATUS_QUERY_VERSION) {
-          myTink.u5.lastStatusUpdateSendTime = millis();
-        }
+        myTink.u5.lastStatusUpdateSendTime = millis();
         int expectedQuery = pendingStatusQueryType;
         tinkPendingStatusQuery.compare_exchange_strong(
             expectedQuery, TINK_STATUS_QUERY_NONE,
