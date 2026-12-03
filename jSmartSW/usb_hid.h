@@ -125,6 +125,8 @@ typedef struct {
 //external
 void routine_updateControllerReading();
 
+bool controller_stateQueueInit();
+bool controller_stateQueueTryRead(game_controller_data *reading);
 game_controller_data controller_currentReading();
 bool controller_isThereActivity();
 void controller_tickReset();
