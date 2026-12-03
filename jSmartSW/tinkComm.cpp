@@ -145,6 +145,19 @@ static std::atomic<uint8_t> tinkRt4kUsbDeviceAddress(0);
 // Set by the U1 unmount callback; consumed by the Core 1 TX service.
 static std::atomic<bool> tinkU1UnmountPending(false);
 
+// CDC lifecycle diagnostics. USB callbacks only update atomics; Core 0 reports
+// snapshots so diagnostics do not print or allocate inside TinyUSB callbacks.
+static std::atomic<uint32_t> tinkCdcMountCallbackCount(0);
+static std::atomic<uint32_t> tinkCdcMountRt4kCount(0);
+static std::atomic<uint32_t> tinkCdcUnmountCallbackCount(0);
+static std::atomic<uint32_t> tinkCdcUnmountMatchCount(0);
+static std::atomic<uint32_t> tinkCdcUnmountMismatchCount(0);
+static std::atomic<uint32_t> tinkCdcUnmountCompleteCount(0);
+static std::atomic<uint32_t> tinkCdcTxCleanupCount(0);
+static std::atomic<int> tinkCdcLastMountIndex(-1);
+static std::atomic<int> tinkCdcLastUnmountIndex(-1);
+static std::atomic<int> tinkCdcLastCachedIndex(-1);
+
 // USB callbacks run on Core 1; UI/String updates must be deferred to Core 0.
 static std::atomic<int> tinkPendingInterfaceNotification(-1);
 
@@ -273,6 +286,7 @@ static void tink_serviceTxQueue() {
   static bool sendU5ResynchronizingCarriageReturn = false;
 
   if (tinkU1UnmountPending.exchange(false, std::memory_order_acq_rel)) {
+    tinkCdcTxCleanupCount.fetch_add(1, std::memory_order_relaxed);
     hasPendingFrame = false;
     pendingLength = 0;
     pendingOffset = 0;
@@ -755,6 +769,19 @@ void routine_tinkCommunication() {
                       (unsigned long)tinkTxPendingLength,
                       (unsigned int)tinkTxLastCompletedSource,
                       tinkTxLastCompletedLine);
+    debugPort->printf("[CDC lifecycle] mount_cb=%lu mount_rt4k=%lu unmount_cb=%lu matched=%lu mismatch=%lu umount_done=%lu tx_cleanup=%lu last_mount_idx=%d last_unmount_idx=%d cached_idx=%d present=%u pending_unmount=%u\\n",
+                      (unsigned long)tinkCdcMountCallbackCount.load(std::memory_order_relaxed),
+                      (unsigned long)tinkCdcMountRt4kCount.load(std::memory_order_relaxed),
+                      (unsigned long)tinkCdcUnmountCallbackCount.load(std::memory_order_relaxed),
+                      (unsigned long)tinkCdcUnmountMatchCount.load(std::memory_order_relaxed),
+                      (unsigned long)tinkCdcUnmountMismatchCount.load(std::memory_order_relaxed),
+                      (unsigned long)tinkCdcUnmountCompleteCount.load(std::memory_order_relaxed),
+                      (unsigned long)tinkCdcTxCleanupCount.load(std::memory_order_relaxed),
+                      tinkCdcLastMountIndex.load(std::memory_order_relaxed),
+                      tinkCdcLastUnmountIndex.load(std::memory_order_relaxed),
+                      tinkCdcLastCachedIndex.load(std::memory_order_relaxed),
+                      (unsigned int)myTink.u1.portPresent,
+                      (unsigned int)tinkU1UnmountPending.load(std::memory_order_relaxed));
   }
 #endif
 
@@ -1090,7 +1117,10 @@ void tuh_cdc_mount_cb(uint8_t idx) {
   // Identify the device while its descriptors are valid, then retain its
   // interface identity for the later unmount callback.
   uint8_t deviceAddress = 0;
+  tinkCdcMountCallbackCount.fetch_add(1, std::memory_order_relaxed);
+  tinkCdcLastMountIndex.store(idx, std::memory_order_relaxed);
   if (isCdcDeviceRt4k(idx, &deviceAddress)) {
+    tinkCdcMountRt4kCount.fetch_add(1, std::memory_order_relaxed);
     cdcUart.mount(idx);
     cdcUart.begin(TINK_USBC_UART_BAUD_RATE_DEFAULT);
     tinkRt4kUsbDeviceAddress.store(deviceAddress, std::memory_order_release);
@@ -1113,10 +1143,16 @@ void tuh_cdc_mount_cb(uint8_t idx) {
 // Invoked when a device with CDC interface is unmounted. Do not query TinyUSB
 // descriptors here: the device/interface state may already have been destroyed.
 void tuh_cdc_umount_cb(uint8_t idx) {
+  tinkCdcUnmountCallbackCount.fetch_add(1, std::memory_order_relaxed);
+  tinkCdcLastUnmountIndex.store(idx, std::memory_order_relaxed);
+  tinkCdcLastCachedIndex.store(
+      tinkRt4kCdcInterfaceIndex.load(std::memory_order_acquire),
+      std::memory_order_relaxed);
   int expectedIndex = idx;
   if (tinkRt4kCdcInterfaceIndex.compare_exchange_strong(
           expectedIndex, -1,
           std::memory_order_acq_rel, std::memory_order_acquire)) {
+    tinkCdcUnmountMatchCount.fetch_add(1, std::memory_order_relaxed);
     const uint8_t deviceAddress =
         tinkRt4kUsbDeviceAddress.exchange(0, std::memory_order_acq_rel);
     (void)deviceAddress; // Retained for diagnostics/future identity checks.
@@ -1135,10 +1171,13 @@ void tuh_cdc_umount_cb(uint8_t idx) {
 
     // The cached interface index is sufficient to unmount our CDC object.
     cdcUart.umount(idx);
+    tinkCdcUnmountCompleteCount.fetch_add(1, std::memory_order_relaxed);
 
 #ifdef CDC_DBG
     debugPort->println("[CDC] Cached RetroTINK interface unmounted; falling back to U5");
 #endif
+  } else {
+    tinkCdcUnmountMismatchCount.fetch_add(1, std::memory_order_relaxed);
   }
 }
 
