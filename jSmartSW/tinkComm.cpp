@@ -11,6 +11,10 @@
 #include "mypico.h"
 #include "rgbled.h"
 
+// Forward declarations used by the line-queue helpers above myTink's definition.
+extern tinkStates myTink;
+void tink_parseSerialMessage(const char* msg, int len, bool* portHasUpdate);
+
 #ifdef DEBUG
 extern HardwareSerial* debugPort;
 
@@ -343,8 +347,7 @@ void tink_parseSerialMessage(const char* msg, int len, bool* portHasUpdate) {
 #endif
   } else if (0 == strncmp(msg, TINK_BAUD_CHANGE_REPLY_1, sizeof(TINK_BAUD_CHANGE_REPLY_1) - 1))
   {
-    tuh_cdc_set_baudrate_sync(myTink.u1Uart->getInterfaceIndex(), (uint32_t)TINK_USBC_UART_BAUD_RATE_LOW);
-    u1BaudChangeWindowTime = millis();
+    // Core 1 applies the actual CDC baud change in its transport routine.
     u1BaudRateChangeStep2 = true;
 #ifdef TINK_UART_DBG
     debugPort->println("[Baud 2] set window for sending baud ok");
@@ -401,64 +404,47 @@ void routine_tinkU5Transport() {
     }
   }
 #endif
-  tink_serviceTxQueue();
-}
-
-void routine_tinkCommunication() {
 
 #ifdef TINK_SWITCH_TO_SLOW_BAUD
-  // Switch to lower baud rate
-  if (true == myTink.u1.portPresent     &&
-      false == u1lowerBaudRateSet )
-  {
-    if (false == u1BaudRateChangeStep1)
-    { // step 1 - now request change
+  // All TinyUSB/CDC operations remain on hardware Core 1.
+  if (myTink.u1.portPresent && !u1lowerBaudRateSet) {
+    if (!u1BaudRateChangeStep1) {
       String baudChangeCmd = String(TINK_UART_BAUD_RATE_COMMAND_PREFIX) + String(TINK_USBC_UART_BAUD_RATE_LOW);
-
-      myTink.u1Uart->flush();
-      sendMessageToUsbFtdiNoBlock(baudChangeCmd, myTink.u1Uart);
+      tink_enqueueTxLine(baudChangeCmd);
       u1BaudChangeTimeoutWindowTime = millis();
-
       u1BaudRateChangeStep1 = true;
       u1BaudRateChangeStep2 = false;
       u1BaudRateChangeStep3 = false;
-#ifdef TINK_UART_DBG
-    debugPort->println("[U1] Step 1 - Sending baud rate change request: " + baudChangeCmd);
-#endif         
     } else {
-      if ( true == u1BaudRateChangeStep1 &&
-           true == u1BaudRateChangeStep2 &&
-           false == u1BaudRateChangeStep3 )
-      {// step 1 requested, but step 2 hasn't done
-        if (millis() - u1BaudChangeWindowTime > 100)
-        { // after 100ms, send "baud ok"
+      if (u1BaudRateChangeStep2 && !u1BaudRateChangeStep3) {
+        if (millis() - u1BaudChangeWindowTime > 100) {
           tuh_cdc_read_clear(myTink.u1Uart->getInterfaceIndex());
-          sendMessageToUsbFtdiNoBlock(String(TINK_CDC_BAUD_CHANGE_CONFIRM), myTink.u1Uart);
+          myTink.u1Uart->println(TINK_CDC_BAUD_CHANGE_CONFIRM);
           u1BaudRateChangeStep3 = true;
-  #ifdef TINK_UART_DBG
-          debugPort->println("[U1] Step 3 - Send baud rate change ok message");
-  #endif
         }
       }
 
-      if (millis() - u1BaudChangeTimeoutWindowTime > TINK_CDC_BAUD_CHANGE_TIMEOUT)
-      { // step 1 done, but timed out
+      if (millis() - u1BaudChangeTimeoutWindowTime > TINK_CDC_BAUD_CHANGE_TIMEOUT) {
         myTink.u1Uart->setBaudrate(TINK_USBC_UART_BAUD_RATE_DEFAULT);
-        u1BaudRateChangeStep1 = false;  //retry
-        //u1lowerBaudRateSet = true;        //no retry
-        u1BaudRateChangeStep1 = u1BaudRateChangeStep2 = u1BaudRateChangeStep3 =false;
-#ifdef TINK_UART_DBG
-        debugPort->println("[U1] Baud rate change timed out");
-#endif     
+        u1BaudRateChangeStep1 = false;
+        u1BaudRateChangeStep2 = false;
+        u1BaudRateChangeStep3 = false;
       }
-    }          
+    }
   }
-#else
+#endif
+
+  tink_serviceTxQueue();
+}
+void routine_tinkCommunication() {
+
+#ifndef TINK_SWITCH_TO_SLOW_BAUD
   if (true == myTink.u1.portPresent)
   {
     myTink.activeUartPort = TINK_UART_PORT_TYPE_USBC;
   }
 #endif
+
 
   // Tink-side house keeping
 #ifdef TINK_MONITOR_STATUS
