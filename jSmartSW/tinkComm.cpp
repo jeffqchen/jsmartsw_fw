@@ -236,16 +236,17 @@ void tuh_cdc_rx_cb(uint8_t idx)
   {
     #define U1_CB_BUFFER_SIZE 64
     uint8_t buf[U1_CB_BUFFER_SIZE];
-    int readCount = 0;
 
-    if (tuh_cdc_read_available(idx) > 0)
+    // Drain all currently available bytes; line assembly spans USB packets.
+    while (tuh_cdc_read_available(idx) > 0)
     {
-      readCount = tuh_cdc_read(idx, buf, U1_CB_BUFFER_SIZE);
-    }
+      uint32_t readCount = tuh_cdc_read(idx, buf, U1_CB_BUFFER_SIZE);
+      if (readCount == 0) break;
 
-    for (int i = 0; i < readCount; i++)
-    {
-      tink_receiveByte(TINK_UART_PORT_TYPE_USBC, buf[i]);
+      for (uint32_t i = 0; i < readCount; i++)
+      {
+        tink_receiveByte(TINK_UART_PORT_TYPE_USBC, buf[i]);
+      }
     }
   }
 }
@@ -348,6 +349,7 @@ void tink_parseSerialMessage(const char* msg, int len, bool* portHasUpdate) {
   } else if (0 == strncmp(msg, TINK_BAUD_CHANGE_REPLY_1, sizeof(TINK_BAUD_CHANGE_REPLY_1) - 1))
   {
     // Core 1 applies the actual CDC baud change in its transport routine.
+    u1BaudChangeWindowTime = millis();
     u1BaudRateChangeStep2 = true;
 #ifdef TINK_UART_DBG
     debugPort->println("[Baud 2] set window for sending baud ok");
