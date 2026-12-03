@@ -366,11 +366,13 @@ void tinkSendStatusUpdateRequest()
 #ifdef TINK_UART_DBG
       debugPort->println("[U1] Sending status update request to U1");
 #endif
+      // Throttle attempts even when the TX queue is full. Otherwise a
+      // rejected enqueue is retried on every Core 0 loop iteration.
+      myTink.u1.lastStatusUpdateSendTime = millis();
       if (sendMessageToUsbFtdi(tinkUpdateMsgArray[tinkUpdateMsgIndex], myTink.u1Uart))
       {
         tinkUpdateMsgIndex++;
         tinkUpdateMsgIndex %= TINK_MSG_END;
-        myTink.u1.lastStatusUpdateSendTime = millis();
       }
     }
   } else {
@@ -379,11 +381,13 @@ void tinkSendStatusUpdateRequest()
 #ifdef TINK_UART_DBG
       debugPort->println("[U5] Sending status update request to U5");
 #endif
+      // Throttle attempts even when the TX queue is full. Otherwise a
+      // rejected enqueue is retried on every Core 0 loop iteration.
+      myTink.u5.lastStatusUpdateSendTime = millis();
       if(sendMessageToSerialUart(tinkUpdateMsgArray[tinkUpdateMsgIndex], myTink.u5Uart))
       {
         tinkUpdateMsgIndex++;
         tinkUpdateMsgIndex %= TINK_MSG_END;
-        myTink.u5.lastStatusUpdateSendTime = millis();
       }
     }
   }
