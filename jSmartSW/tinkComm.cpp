@@ -796,7 +796,7 @@ void routine_tinkCommunication() {
                       (unsigned int)tinkUsbLastEventInIsr.load(std::memory_order_relaxed),
                       (unsigned int)usbHostActive,
                       (unsigned int)usbRootPortConnected);
-    debugPort->printf("[USB registers] ints=0x%08lx sie_status=0x%08lx inte=0x%08lx sie_ctrl=0x%08lx line_state=%lu speed=%lu\\n",
+    debugPort->printf("[USB registers] ints=0x%08lx sie_status=0x%08lx inte=0x%08lx sie_ctrl=0x%08lx line_state=%lu speed=%lu\\n\n",
                       (unsigned long)usbInterruptStatus,
                       (unsigned long)usbSieStatus,
                       (unsigned long)usbInterruptEnable,
