@@ -36,6 +36,7 @@ tusb_rhport_init_t dev_init = {
 
 #include "Adafruit_TinyUSB.h"
 #include "host/hcd.h"
+#include "hardware/structs/usb.h"
 
 Adafruit_USBH_Host USBHost;
 Adafruit_USBH_CDC cdcUart;
@@ -782,6 +783,10 @@ void routine_tinkCommunication() {
     const bool usbHostActive = tuh_rhport_is_active(USB_NATIVE_HOST_ROOT_PORT);
     const bool usbRootPortConnected =
         usbHostActive && hcd_port_connect_status(USB_NATIVE_HOST_ROOT_PORT);
+    const uint32_t usbInterruptStatus = usb_hw->ints;
+    const uint32_t usbSieStatus = usb_hw->sie_status;
+    const uint32_t usbInterruptEnable = usb_hw->inte;
+    const uint32_t usbSieControl = usb_hw->sie_ctrl;
     debugPort->printf("[USB host events] attach=%lu remove=%lu xfer=%lu last_event=%lu rhport=%u in_isr=%u host_active=%u root_connected=%u\n",
                       (unsigned long)tinkUsbAttachEventCount.load(std::memory_order_relaxed),
                       (unsigned long)tinkUsbRemoveEventCount.load(std::memory_order_relaxed),
@@ -791,6 +796,13 @@ void routine_tinkCommunication() {
                       (unsigned int)tinkUsbLastEventInIsr.load(std::memory_order_relaxed),
                       (unsigned int)usbHostActive,
                       (unsigned int)usbRootPortConnected);
+    debugPort->printf("[USB registers] ints=0x%08lx sie_status=0x%08lx inte=0x%08lx sie_ctrl=0x%08lx line_state=%lu speed=%lu\\n",
+                      (unsigned long)usbInterruptStatus,
+                      (unsigned long)usbSieStatus,
+                      (unsigned long)usbInterruptEnable,
+                      (unsigned long)usbSieControl,
+                      (unsigned long)((usbSieStatus & USB_SIE_STATUS_LINE_STATE_BITS) >> USB_SIE_STATUS_LINE_STATE_LSB),
+                      (unsigned long)((usbSieStatus & USB_SIE_STATUS_SPEED_BITS) >> USB_SIE_STATUS_SPEED_LSB));
     debugPort->printf("[CDC lifecycle] mount_cb=%lu mount_rt4k=%lu unmount_cb=%lu matched=%lu mismatch=%lu umount_done=%lu tx_cleanup=%lu last_mount_idx=%d last_unmount_idx=%d cached_idx=%d present=%u pending_unmount=%u\n",
                       (unsigned long)tinkCdcMountCallbackCount.load(std::memory_order_relaxed),
                       (unsigned long)tinkCdcMountRt4kCount.load(std::memory_order_relaxed),
