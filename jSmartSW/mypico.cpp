@@ -146,13 +146,15 @@ static bool setupMode_initialEnter = true;
   static void picoLedInit();
   static void keypadBootCheck();
   static void routine_watchdogSupervisor();
+static void initTrace(const char* message)
+{
 #ifdef DEBUG
-  static void initTrace(const char* message)
-  {
-    debugPort->println(String("[INIT] ") + message);
-    debugPort->flush();
-  }
+  debugPort->println(String("[INIT] ") + message);
+  debugPort->flush();
+#else
+  (void)message;
 #endif
+}
 //////////// END OF FUNCTION PROTOTYPES ////////////
 
 ////////////////////////////////////////
