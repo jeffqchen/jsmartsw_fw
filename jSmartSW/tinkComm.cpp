@@ -137,6 +137,9 @@ enum TinkStatusQueryType {
 // the RetroTINK's first-command response quirk and is not a normal command.
 static std::atomic<int> tinkPendingStatusQuery(TINK_STATUS_QUERY_VERSION);
 
+// Set by the U1 unmount callback; consumed by the Core 1 TX service.
+static std::atomic<bool> tinkU1UnmountPending(false);
+
 static const char* tink_statusQueryCommand(int queryType) {
   switch (queryType) {
     case TINK_STATUS_QUERY_VERSION: return TINK_UART_COMMAND_ECHO_VERSION;
@@ -256,6 +259,42 @@ static void tink_serviceTxQueue() {
   static char deferredCommand[TINK_LINE_MAX_LENGTH];
   static size_t deferredCommandLength = 0;
   static bool hasDeferredCommand = false;
+
+  // U1 disconnect is a hard transport boundary. Discard all work associated
+  // with the old transport before allowing any status query or command on U5.
+  static bool sendU5ResynchronizingCarriageReturn = false;
+
+  if (tinkU1UnmountPending.exchange(false, std::memory_order_acq_rel)) {
+    hasPendingFrame = false;
+    pendingLength = 0;
+    pendingOffset = 0;
+    pendingFrameStarted = false;
+    pendingIsStatusQuery = false;
+    pendingStatusQueryType = TINK_STATUS_QUERY_NONE;
+    hasDeferredCommand = false;
+    deferredCommandLength = 0;
+    tinkTxHasPendingFrame = false;
+    tinkTxPendingOffset = 0;
+    tinkTxPendingLength = 0;
+
+    TinkTxLine discardedLine;
+    while (queue_try_remove(&tinkTxLineQueue, &discardedLine)) {
+      // Intentionally discard every command queued for the old U1 session.
+    }
+
+    // The next status query must be sent only after U5 has terminated any
+    // incomplete command left in the RetroTINK command parser.
+    sendU5ResynchronizingCarriageReturn = true;
+  }
+
+  if (sendU5ResynchronizingCarriageReturn) {
+    SerialUART* transport = myTink.u5Uart;
+    if (!transport->availableForWrite() ||
+        transport->write((uint8_t)'\\r') != 1) {
+      return;
+    }
+    sendU5ResynchronizingCarriageReturn = false;
+  }
 
   if (!hasPendingFrame) {
     // Status polling has strict priority over the normal command FIFO.
@@ -1056,6 +1095,8 @@ void tuh_cdc_umount_cb(uint8_t idx) {
 
     myTink.u1.portPresent = false;
     myTink.activeUartPort = TINK_UART_PORT_TYPE_HD15;
+    // Defer TX-state and FIFO cleanup to the Core 1 transport service.
+    tinkU1UnmountPending.store(true, std::memory_order_release);
     u1lowerBaudRateSet = u1BaudRateChangeStep1 = u1BaudRateChangeStep2 = false;
 
 #ifdef CDC_DBG
