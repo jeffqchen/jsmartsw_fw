@@ -114,7 +114,7 @@ static void tink_receiveByte(uint8_t source, uint8_t value) {
 
   if (value == '\n') {
     if (!tinkRxAssemblyOverflow && tinkRxAssemblyLength > 0) {
-      TinkRxLine line;
+      TinkRxLine line = {};
       line.source = source;
       tinkRxAssembly[tinkRxAssemblyLength] = '\0';
       memcpy(line.text, tinkRxAssembly, tinkRxAssemblyLength + 1);
@@ -139,7 +139,7 @@ static void tink_receiveByte(uint8_t source, uint8_t value) {
 static bool tink_enqueueTxLine(const String& message) {
   if (!tinkLineQueuesInitialized || message.length() >= TINK_LINE_MAX_LENGTH) return false;
 
-  TinkTxLine line;
+  TinkTxLine line = {};
   memcpy(line.text, message.c_str(), message.length());
   line.text[message.length()] = '\0';
   return queue_try_add(&tinkTxLineQueue, &line);
