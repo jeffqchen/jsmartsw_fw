@@ -55,8 +55,8 @@ bool ds3_is_hardware(uint8_t dev_addr)
 
 bool ds3_is_registeredInstance(uint8_t dev_addr, uint8_t instance)
 {
-  return (  ds3_is_hardware(dev_addr)       &&
-            dev_addr == registeredDaddr     &&
+  // This check is also used by Core 0 tick processing, so it must not query TinyUSB.
+  return (  dev_addr == registeredDaddr     &&
             instance == registeredInstance  &&
             deviceMounted                   );
 }
@@ -282,7 +282,7 @@ bool ds3_has_activity()
 
 void ds3_setupTick(holding_left_right holdState, uint8_t dev_addr, uint8_t instance)
 {
-  if ( ds3_is_hardware(dev_addr) )
+  if ( ds3_is_registeredInstance(dev_addr, instance) )
   {
     memcpy (&ds3_output_report, &ds3OutputReportTemplate, sizeof(sony_ds3_output_report_01_t));
     ds3_output_report.led_bitmap = DS3_LED_1_ON|DS3_LED_2_ON|DS3_LED_3_ON|DS3_LED_4_ON;
@@ -291,7 +291,7 @@ void ds3_setupTick(holding_left_right holdState, uint8_t dev_addr, uint8_t insta
 
 void ds3_visualTick(holding_left_right holdState, uint8_t dev_addr, uint8_t instance)
 {
-  if ( ds3_is_hardware(dev_addr) )
+  if ( ds3_is_registeredInstance(dev_addr, instance) )
   {
     for (int i = 0; i < DS3_NUM_LEDS; i++)
     {
@@ -318,7 +318,7 @@ void ds3_visualTick(holding_left_right holdState, uint8_t dev_addr, uint8_t inst
 
 void ds3_tactileTick(holding_left_right holdState, uint8_t dev_addr, uint8_t instance)
 {
-  if ( ds3_is_hardware(dev_addr) )
+  if ( ds3_is_registeredInstance(dev_addr, instance) )
   {
     #ifdef DS3_DBG
       debugPort->println("[DS3] Rumble!");
@@ -346,7 +346,7 @@ void ds3_tactileTick(holding_left_right holdState, uint8_t dev_addr, uint8_t ins
 
 void ds3_executeTick (holding_left_right holdState, uint8_t dev_addr, uint8_t instance)
 {
-  if ( ds3_is_hardware(dev_addr) )
+  if ( ds3_is_registeredInstance(dev_addr, instance) )
   {
     if (millis() - rumbleStartTime > 100 || false == deviceActivity)
     {
