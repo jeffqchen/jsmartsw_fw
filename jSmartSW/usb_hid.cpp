@@ -104,6 +104,11 @@ bool controller_stateQueueTryRead(game_controller_data *reading)
     hasReading = queue_try_remove(&controllerStateQueue, reading);
   }
 
+  if (hasReading)
+  {
+    storedControllerData = *reading;
+  }
+
   critical_section_exit(&controllerQueueCriticalSection);
   return hasReading;
 }
