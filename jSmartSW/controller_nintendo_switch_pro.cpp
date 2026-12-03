@@ -83,8 +83,8 @@ bool switchProCon_is_hardware(uint8_t dev_addr)
 
 bool switchProCon_is_registeredInstance(uint8_t dev_addr, uint8_t instance)
 {
-  return (  switchProCon_is_hardware(dev_addr)       &&
-            dev_addr == registeredDaddr     &&
+  // Core 0 tick processing must use the registered-device cache, not TinyUSB.
+  return (  dev_addr == registeredDaddr     &&
             instance == registeredInstance  &&
             deviceMounted                   );
 }
@@ -702,7 +702,7 @@ bool switchProCon_has_activity()
 
 void switchProCon_setupTick(holding_left_right holdState, uint8_t dev_addr, uint8_t instance)
 {
-  if ( switchProCon_is_hardware(dev_addr) )
+  if ( switchProCon_is_registeredInstance(dev_addr, instance) )
   {
     if (false == switchProTicked)
     {
@@ -719,7 +719,7 @@ void switchProCon_setupTick(holding_left_right holdState, uint8_t dev_addr, uint
 
 void switchProCon_visualTick(holding_left_right holdState, uint8_t dev_addr, uint8_t instance)
 {
-  if ( switchProCon_is_hardware(dev_addr) )
+  if ( switchProCon_is_registeredInstance(dev_addr, instance) )
   {
     if (switchProCon_is_registeredInstance(dev_addr, instance))
     {
@@ -743,7 +743,7 @@ void switchProCon_visualTick(holding_left_right holdState, uint8_t dev_addr, uin
 
 void switchProCon_tactileTick(holding_left_right holdState, uint8_t dev_addr, uint8_t instance)
 {
-  if ( switchProCon_is_hardware(dev_addr) )
+  if ( switchProCon_is_registeredInstance(dev_addr, instance) )
   {
     rumbleStartTime = millis();
     switchProCon_rumbleData = &(switchProCon_rumbleArray[holdState][0]);
@@ -756,7 +756,7 @@ void switchProCon_tactileTick(holding_left_right holdState, uint8_t dev_addr, ui
 
 void switchProCon_executeTick (holding_left_right holdState, uint8_t dev_addr, uint8_t instance)
 {
-  if ( switchProCon_is_hardware(dev_addr) )
+  if ( switchProCon_is_registeredInstance(dev_addr, instance) )
   {
     //set data to update
     switchProStates.playerLedSet = false;
