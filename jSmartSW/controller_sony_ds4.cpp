@@ -49,6 +49,7 @@ bool ds4ConnectedToDongle = false;
 uint8_t ds4DongleControllerConnectedPreviously = DS4_DONGLE_CONTROLLER_NOT_CONNECTED;
 unsigned long ds4LastActivityTime = 0;
 bool ds4ShutdownRequestSent = true;
+static bool ds4IsSonyAdapter = false;
 
 ////////////////////////////////////////////////////
 // check if device is Sony DualShock 4
@@ -71,8 +72,8 @@ bool ds4_is_hardware(uint8_t dev_addr)
 
 bool ds4_is_registeredGamepadInstance(uint8_t dev_addr, uint8_t instance)
 {
-  return (  ds4_is_hardware(dev_addr)       &&
-            dev_addr == registeredDaddr     &&
+  // This check is also used by Core 0 tick processing, so it must not query TinyUSB.
+  return (  dev_addr == registeredDaddr     &&
             instance == registeredGamepadInstance  &&
             deviceMounted                   );
 }
@@ -267,6 +268,10 @@ bool ds4_mount(uint8_t dev_addr, uint8_t instance)
       deviceMounted = true;
       deviceActivity = false;
 
+      uint16_t vid, pid;
+      tuh_vid_pid_get(dev_addr, &vid, &pid);
+      ds4IsSonyAdapter = (DS4_SONY_VID == vid && DS4_SONY_ADAPTER_PID == pid);
+
       ds4_defaultLedRumbleState();
 
       #ifdef DS4_DBG
@@ -299,6 +304,7 @@ void ds4_umount(uint8_t dev_addr, uint8_t instance)
     deviceActivity = false;
     registeredDaddr = 0;
     registeredGamepadInstance = 0;
+    ds4IsSonyAdapter = false;
     ds4ShutdownRequestSent = true;
 
     #ifdef DS4_DBG
@@ -433,14 +439,14 @@ void ds4_hid_set_report_complete(uint8_t dev_addr, uint8_t instance, uint8_t rep
 }
 
 void ds4_housekeepingRoutine() {
-  uint16_t vid, pid;
-  tuh_vid_pid_get(registeredDaddr, &vid, &pid);
+  // Core 0 uses the adapter identity cached by the Core 1 mount callback.
+  if (!deviceMounted || !ds4IsSonyAdapter) return;
 
   // Idle power down routine
   if (millis() - ds4LastActivityTime > DS4_IDLE_SHUTDOWN_TIME)
   {
     //DS4 wireless dongle
-    if (DS4_SONY_VID == vid && DS4_SONY_ADAPTER_PID == pid)
+    if (ds4IsSonyAdapter)
     {
       // If a controller is connected AND a shutdown request has not been sent
       if( true == ds4ConnectedToDongle &&
