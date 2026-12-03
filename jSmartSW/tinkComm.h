@@ -165,7 +165,7 @@ union tinkUartPort {
 */
 
 typedef struct {
-  bool portPresent;
+  volatile bool portPresent; // Updated by the USB-host core, observed by the application core.
   bool hasUpdate;
   unsigned long lastStatusUpdateSendTime;
   unsigned long lastMessageSendTime;
