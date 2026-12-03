@@ -84,6 +84,15 @@ bool controller_stateQueueInit()
   return true;
 }
 
+uint32_t controller_stateQueueOverrunCount()
+{
+  if (!controllerQueueInitialized) return 0;
+  critical_section_enter_blocking(&controllerQueueCriticalSection);
+  uint32_t count = controllerQueueOverrunCount;
+  critical_section_exit(&controllerQueueCriticalSection);
+  return count;
+}
+
 bool controller_stateQueueTryRead(game_controller_data *reading)
 {
   if (!controllerQueueInitialized || reading == nullptr) return false;
