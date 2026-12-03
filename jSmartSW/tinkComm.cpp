@@ -160,41 +160,60 @@ static void tink_processRxLines() {
 }
 
 static void tink_serviceTxQueue() {
-  static TinkTxLine pendingLine;
-  static bool hasPendingLine = false;
+  // Keep the pending frame and write offset across Core 1 iterations. The
+  // frame includes an explicit CRLF; no Print/println/flush path is used.
+  static char pendingFrame[TINK_LINE_MAX_LENGTH + 2];
+  static size_t pendingLength = 0;
+  static size_t pendingOffset = 0;
+  static bool hasPendingFrame = false;
 
-  if (!hasPendingLine) {
-    hasPendingLine = queue_try_remove(&tinkTxLineQueue, &pendingLine);
+  if (!hasPendingFrame) {
+    TinkTxLine line;
+    if (!queue_try_remove(&tinkTxLineQueue, &line)) return;
+
+    pendingLength = strlen(line.text);
+    memcpy(pendingFrame, line.text, pendingLength);
+    pendingFrame[pendingLength++] = '\\r';
+    pendingFrame[pendingLength++] = '\\n';
+    pendingOffset = 0;
+    hasPendingFrame = true;
   }
-  if (!hasPendingLine) return;
 
-  // Apply the command rate limit to actual wire transmissions. The FIFO
-  // retains commands that arrive sooner than the permitted interval.
+  // Pace complete lines. The interval starts only after the LF byte has
+  // been accepted by the selected transport's non-blocking write().
   if (tinkHasTransmitted &&
-      millis() - tinkLastTxTime <= TINK_COMMAND_RATE_CONTROL_PERIOD) {
+      millis() - tinkLastTxTime < TINK_COMMAND_RATE_CONTROL_PERIOD) {
     return;
   }
 
-  // U1 has priority whenever it is mounted. Keep the line pending until
-  // the selected transport has enough room for the complete line.
-  // availableForWrite() is used as a readiness check by both transport
-  // wrappers; do not treat its return value as a byte-count guarantee.
+  // Keep U1 preferred. If it is mounted, do not silently reroute a pending
+  // line to U5 merely because U1 is temporarily unable to accept bytes.
   if (myTink.u1.portPresent) {
-    if (myTink.u1Uart->availableForWrite()) {
-      myTink.u1Uart->println(pendingLine.text);
-      myTink.u1Uart->flush();
+    Adafruit_USBH_CDC* transport = myTink.u1Uart;
+    while (pendingOffset < pendingLength && transport->availableForWrite()) {
+      size_t written = transport->write((uint8_t)pendingFrame[pendingOffset]);
+      if (written != 1) break;
+      pendingOffset++;
+    }
+    if (pendingOffset == pendingLength) {
       myTink.u1.lastMessageSendTime = millis();
       tinkLastTxTime = myTink.u1.lastMessageSendTime;
       tinkHasTransmitted = true;
-      hasPendingLine = false;
+      hasPendingFrame = false;
     }
-  } else if (myTink.u5Uart->availableForWrite()) {
-    myTink.u5Uart->println(pendingLine.text);
-    myTink.u5Uart->flush();
-    myTink.u5.lastMessageSendTime = millis();
-    tinkLastTxTime = myTink.u5.lastMessageSendTime;
-    tinkHasTransmitted = true;
-    hasPendingLine = false;
+  } else {
+    SerialUART* transport = myTink.u5Uart;
+    while (pendingOffset < pendingLength && transport->availableForWrite()) {
+      size_t written = transport->write((uint8_t)pendingFrame[pendingOffset]);
+      if (written != 1) break;
+      pendingOffset++;
+    }
+    if (pendingOffset == pendingLength) {
+      myTink.u5.lastMessageSendTime = millis();
+      tinkLastTxTime = myTink.u5.lastMessageSendTime;
+      tinkHasTransmitted = true;
+      hasPendingFrame = false;
+    }
   }
 }
 
@@ -234,7 +253,7 @@ void tink_uartInit() {
   PICO_U5_UART_PORT_SW.setTX(PICO_U5_TX_PIN);
   PICO_U5_UART_PORT_SW.setRX(PICO_U5_RX_PIN);
   PICO_U5_UART_PORT_SW.begin(TINK_U5_UART_BAUD_RATE, TINK_U5_UART_CONFIG);
-  PICO_U5_UART_PORT_SW.println("TINK_UART_COMMAND_ECHO_VERSION");
+  tink_enqueueTxLine(TINK_UART_COMMAND_ECHO_VERSION);
 }
 
 void tink_svsInputChange(unsigned int newInput) {
@@ -430,8 +449,9 @@ void routine_tinkU5Transport() {
       if (u1BaudRateChangeStep2 && !u1BaudRateChangeStep3) {
         if (millis() - u1BaudChangeWindowTime > 100) {
           tuh_cdc_read_clear(myTink.u1Uart->getInterfaceIndex());
-          myTink.u1Uart->println(TINK_CDC_BAUD_CHANGE_CONFIRM);
-          u1BaudRateChangeStep3 = true;
+          if (tink_enqueueTxLine(TINK_CDC_BAUD_CHANGE_CONFIRM)) {
+            u1BaudRateChangeStep3 = true;
+          }
         }
       }
 
