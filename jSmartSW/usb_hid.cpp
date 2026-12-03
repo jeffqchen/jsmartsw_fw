@@ -1,6 +1,8 @@
 #include "mydebug.h"
 
 #include <Arduino.h>
+#include <pico/util/queue.h>
+#include <pico/critical_section.h>
 
 //#include "tusb.h"
 //#include "tusb_config.h"
@@ -19,7 +21,92 @@ extern controller_api_interface * controllerEntity[];
 extern String controllerApiNameStringArray[];
 
 game_controller_data immediateControllerData, storedControllerData;
+
+// HID callbacks run on hardware Core 1. The queue is the only normal
+// controller-state handoff to the application on hardware Core 0.
+static queue_t controllerStateQueue;
+static critical_section_t controllerQueueCriticalSection;
+static game_controller_data producerControllerData;
+static game_controller_data overflowRecoveryData;
+static bool controllerQueueInitialized = false;
+static bool controllerQueueOverflowed = false;
+static uint32_t controllerQueueOverrunCount = 0;
+static const uint CONTROLLER_STATE_QUEUE_DEPTH = 32;
+
 unsigned long lastReportUpdateTime = 0;
+
+static bool controllerStateEqual(const game_controller_data &a, const game_controller_data &b)
+{
+  return a.dpad_up == b.dpad_up &&
+         a.dpad_down == b.dpad_down &&
+         a.dpad_left == b.dpad_left &&
+         a.dpad_right == b.dpad_right &&
+         a.apad_north == b.apad_north &&
+         a.apad_south == b.apad_south &&
+         a.apad_east == b.apad_east &&
+         a.apad_west == b.apad_west &&
+         a.button_start == b.button_start &&
+         a.button_select == b.button_select &&
+         a.button_home == b.button_home &&
+         a.button_l1 == b.button_l1 &&
+         a.button_r1 == b.button_r1 &&
+         a.button_l2 == b.button_l2 &&
+         a.button_r2 == b.button_r2 &&
+         a.button_l3 == b.button_l3 &&
+         a.button_r3 == b.button_r3 &&
+         a.button_touchPadButton == b.button_touchPadButton &&
+         a.hasActivity == b.hasActivity &&
+         a.dev_addr == b.dev_addr &&
+         a.instance == b.instance &&
+         a.controllerType == b.controllerType;
+}
+
+bool controller_stateQueueInit()
+{
+  if (controllerQueueInitialized) return true;
+
+  critical_section_init(&controllerQueueCriticalSection);
+  if (!queue_init(&controllerStateQueue, sizeof(game_controller_data), CONTROLLER_STATE_QUEUE_DEPTH))
+  {
+    critical_section_deinit(&controllerQueueCriticalSection);
+    return false;
+  }
+
+  producerControllerData = game_controller_data();
+  producerControllerData.dev_addr = 0;
+  producerControllerData.instance = 0;
+  storedControllerData = game_controller_data();
+  storedControllerData.dev_addr = 0;
+  storedControllerData.instance = 0;
+  controllerQueueOverflowed = false;
+  controllerQueueOverrunCount = 0;
+  controllerQueueInitialized = true;
+  return true;
+}
+
+bool controller_stateQueueTryRead(game_controller_data *reading)
+{
+  if (!controllerQueueInitialized || reading == nullptr) return false;
+
+  bool hasReading = false;
+  critical_section_enter_blocking(&controllerQueueCriticalSection);
+
+  if (controllerQueueOverflowed)
+  {
+    game_controller_data discarded;
+    while (queue_try_remove(&controllerStateQueue, &discarded)) {}
+    *reading = overflowRecoveryData;
+    controllerQueueOverflowed = false;
+    hasReading = true;
+  }
+  else
+  {
+    hasReading = queue_try_remove(&controllerStateQueue, reading);
+  }
+
+  critical_section_exit(&controllerQueueCriticalSection);
+  return hasReading;
+}
 
 // Rumble ticking variables
 unsigned int controllerHoldTick = 0 + RUMBLE_TICK_ADJUST_VALUE;
@@ -205,13 +292,30 @@ void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t cons
     controllerEntity[i]->hid_report_received(dev_addr, instance, report, len);
   }
 
-  // if report from the same controller OR other controller has activity, update stored data report
-  if (( storedControllerData.dev_addr == immediateControllerData.dev_addr && 
-        storedControllerData.instance == immediateControllerData.instance  ) ||
-        immediateControllerData.hasActivity == true                           )
+  // Keep the existing active-controller selection rule, but publish only
+  // normalized state transitions to Core 0.
+  if ((producerControllerData.dev_addr == immediateControllerData.dev_addr &&
+       producerControllerData.instance == immediateControllerData.instance) ||
+      immediateControllerData.hasActivity)
   {
-    storedControllerData = immediateControllerData;
     lastReportUpdateTime = millis();
+
+    if (!controllerStateEqual(producerControllerData, immediateControllerData))
+    {
+      producerControllerData = immediateControllerData;
+
+      if (controllerQueueInitialized)
+      {
+        critical_section_enter_blocking(&controllerQueueCriticalSection);
+        if (!queue_try_add(&controllerStateQueue, &producerControllerData))
+        {
+          overflowRecoveryData = producerControllerData;
+          controllerQueueOverflowed = true;
+          ++controllerQueueOverrunCount;
+        }
+        critical_section_exit(&controllerQueueCriticalSection);
+      }
+    }
   }
 
   // continue to request to receive report
