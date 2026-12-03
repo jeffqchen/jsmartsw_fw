@@ -101,6 +101,13 @@ static uint16_t tinkRxAssemblyLength = 0;
 static uint8_t tinkRxAssemblySource = TINK_UART_PORT_TYPE_END;
 static bool tinkRxAssemblyOverflow = false;
 
+// Lightweight cross-core RX diagnostics. Printed once per second on Core 0.
+static volatile uint32_t tinkRxCompleteLineCount = 0;
+static volatile uint32_t tinkRxQueueDropCount = 0;
+static volatile uint32_t tinkRxOversizeLineCount = 0;
+static uint32_t tinkRxParsedLineCount = 0;
+static uint32_t tinkRxLastReportTime = 0;
+
 static bool tink_enqueueTxLine(const String& message);
 static void tink_receiveByte(uint8_t source, uint8_t value);
 static void tink_processRxLines();
@@ -122,7 +129,12 @@ static void tink_receiveByte(uint8_t source, uint8_t value) {
       line.source = source;
       tinkRxAssembly[tinkRxAssemblyLength] = '\0';
       memcpy(line.text, tinkRxAssembly, tinkRxAssemblyLength + 1);
-      queue_try_add(&tinkRxLineQueue, &line);
+      tinkRxCompleteLineCount++;
+      if (!queue_try_add(&tinkRxLineQueue, &line)) {
+        tinkRxQueueDropCount++;
+      }
+    } else if (tinkRxAssemblyOverflow) {
+      tinkRxOversizeLineCount++;
     }
     tinkRxAssemblyLength = 0;
     tinkRxAssemblyOverflow = false;
@@ -156,6 +168,7 @@ static void tink_processRxLines() {
     state->lastMessageReceiveTime = millis();
     state->hasUpdate = true;
     tink_parseSerialMessage(line.text, strlen(line.text), &state->hasUpdate);
+    tinkRxParsedLineCount++;
   }
 }
 
@@ -481,6 +494,17 @@ void routine_tinkCommunication() {
 #ifdef TINK_MONITOR_STATUS
   // Consume only complete lines delivered by the transport core.
   tink_processRxLines();
+
+#ifdef TINK_UART_DBG
+  if (millis() - tinkRxLastReportTime >= 1000) {
+    tinkRxLastReportTime = millis();
+    debugPort->printf("[RX stats] complete=%lu parsed=%lu queue_drops=%lu oversized=%lu\n",
+                      (unsigned long)tinkRxCompleteLineCount,
+                      (unsigned long)tinkRxParsedLineCount,
+                      (unsigned long)tinkRxQueueDropCount,
+                      (unsigned long)tinkRxOversizeLineCount);
+  }
+#endif
 
   tinkStateDigest();
 
