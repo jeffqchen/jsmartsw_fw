@@ -7,6 +7,7 @@
 
 #include "pico/util/queue.h"
 #include <string.h>
+#include <atomic>
 
 #include "mypico.h"
 #include "rgbled.h"
@@ -121,6 +122,35 @@ static volatile bool tinkTxHasPendingFrame = false;
 static char tinkTxLastCompletedLine[TINK_LINE_MAX_LENGTH] = {};
 static volatile uint8_t tinkTxLastCompletedSource = TINK_UART_PORT_TYPE_END;
 
+enum TinkStatusQueryType {
+  TINK_STATUS_QUERY_NONE = -1,
+  TINK_STATUS_QUERY_MODEL = TINK_MSG_MODEL,
+  TINK_STATUS_QUERY_INPUT = TINK_MSG_INPUT,
+  TINK_STATUS_QUERY_OUTPUT = TINK_MSG_OUTPUT
+};
+
+// Core 0 publishes one pending status query; Core 1 clears it only after the
+// complete query line has been accepted by the transport.
+static std::atomic<int> tinkPendingStatusQuery(TINK_STATUS_QUERY_NONE);
+
+static const char* tink_statusQueryCommand(int queryType) {
+  switch (queryType) {
+    case TINK_STATUS_QUERY_MODEL: return TINK_UART_COMMAND_ECHO_MODEL;
+    case TINK_STATUS_QUERY_INPUT: return TINK_UART_COMMAND_ECHO_INPUT;
+    case TINK_STATUS_QUERY_OUTPUT: return TINK_UART_COMMAND_ECHO_OUTPUT;
+    default: return nullptr;
+  }
+}
+
+static bool tink_commandAllowedNow(const char* command) {
+  if (strcmp(command, TINK_UART_COMMAND_POWER_ON_FROM_SLEEP) == 0) {
+    // The wake command is the sole command allowed while power is not ON.
+    return myTink.powerState != TINK_POWER_ON;
+  }
+
+  return myTink.powerState == TINK_POWER_ON;
+}
+
 static bool tink_enqueueTxLine(const String& message);
 static void tink_receiveByte(uint8_t source, uint8_t value);
 static void tink_processRxLines();
@@ -166,6 +196,12 @@ static void tink_receiveByte(uint8_t source, uint8_t value) {
 }
 
 static bool tink_enqueueTxLine(const String& message) {
+  // Power gating happens before queue insertion. Ineligible commands are
+  // intentionally dropped quietly rather than retained for later execution.
+  if (!tink_commandAllowedNow(message.c_str())) {
+    return false;
+  }
+
   if (!tinkLineQueuesInitialized || message.length() >= TINK_LINE_MAX_LENGTH) {
     tinkTxQueueRejectCount++;
     return false;
@@ -201,18 +237,57 @@ static void tink_serviceTxQueue() {
   static size_t pendingLength = 0;
   static size_t pendingOffset = 0;
   static bool hasPendingFrame = false;
+  static bool pendingFrameStarted = false;
+  static bool pendingIsStatusQuery = false;
+  static int pendingStatusQueryType = TINK_STATUS_QUERY_NONE;
 
   if (!hasPendingFrame) {
-    TinkTxLine line;
-    if (!queue_try_remove(&tinkTxLineQueue, &line)) return;
+    // Status polling has strict priority over the normal command FIFO.
+    const int statusQuery = tinkPendingStatusQuery.load(std::memory_order_acquire);
+    const char* statusCommand = tink_statusQueryCommand(statusQuery);
 
-    pendingLength = strlen(line.text);
-    memcpy(pendingFrame, line.text, pendingLength);
+    if (statusCommand != nullptr) {
+      pendingLength = strlen(statusCommand);
+      memcpy(pendingFrame, statusCommand, pendingLength);
+      pendingIsStatusQuery = true;
+      pendingStatusQueryType = statusQuery;
+    } else {
+      TinkTxLine line;
+      bool foundEligibleCommand = false;
+
+      // Discard commands that became ineligible after they were enqueued.
+      while (queue_try_remove(&tinkTxLineQueue, &line)) {
+        if (tink_commandAllowedNow(line.text)) {
+          pendingLength = strlen(line.text);
+          memcpy(pendingFrame, line.text, pendingLength);
+          foundEligibleCommand = true;
+          break;
+        }
+      }
+
+      if (!foundEligibleCommand) return;
+      pendingIsStatusQuery = false;
+      pendingStatusQueryType = TINK_STATUS_QUERY_NONE;
+    }
+
     pendingFrame[pendingLength++] = '\r';
     pendingFrame[pendingLength++] = '\n';
     pendingOffset = 0;
+    pendingFrameStarted = false;
     hasPendingFrame = true;
     tinkTxHasPendingFrame = true;
+  }
+
+  // A command may have become ineligible while waiting for transport space.
+  // Once its first byte is sent, finish the line intact rather than truncate it.
+  if (!pendingIsStatusQuery && !pendingFrameStarted &&
+      !tink_commandAllowedNow(pendingFrame)) {
+    hasPendingFrame = false;
+    pendingFrameStarted = false;
+    tinkTxHasPendingFrame = false;
+    tinkTxPendingOffset = 0;
+    tinkTxPendingLength = 0;
+    return;
   }
 
   tinkTxPendingOffset = pendingOffset;
@@ -233,6 +308,7 @@ static void tink_serviceTxQueue() {
       size_t written = transport->write((uint8_t)pendingFrame[pendingOffset]);
       if (written != 1) break;
       pendingOffset++;
+      pendingFrameStarted = true;
       tinkTxWrittenByteCount++;
       tinkTxPendingOffset = pendingOffset;
     }
@@ -247,7 +323,16 @@ static void tink_serviceTxQueue() {
       tinkTxLastCompletedSource = TINK_UART_PORT_TYPE_USBC;
       tinkLastTxTime = myTink.u1.lastMessageSendTime;
       tinkHasTransmitted = true;
+      if (pendingIsStatusQuery) {
+        int expectedQuery = pendingStatusQueryType;
+        tinkPendingStatusQuery.compare_exchange_strong(
+            expectedQuery, TINK_STATUS_QUERY_NONE,
+            std::memory_order_release, std::memory_order_relaxed);
+      }
+      pendingIsStatusQuery = false;
+      pendingStatusQueryType = TINK_STATUS_QUERY_NONE;
       hasPendingFrame = false;
+      pendingFrameStarted = false;
       tinkTxHasPendingFrame = false;
       tinkTxPendingOffset = 0;
       tinkTxPendingLength = 0;
@@ -258,6 +343,7 @@ static void tink_serviceTxQueue() {
       size_t written = transport->write((uint8_t)pendingFrame[pendingOffset]);
       if (written != 1) break;
       pendingOffset++;
+      pendingFrameStarted = true;
       tinkTxWrittenByteCount++;
       tinkTxPendingOffset = pendingOffset;
     }
@@ -269,7 +355,16 @@ static void tink_serviceTxQueue() {
       tinkTxLastCompletedSource = TINK_UART_PORT_TYPE_HD15;
       tinkLastTxTime = myTink.u5.lastMessageSendTime;
       tinkHasTransmitted = true;
+      if (pendingIsStatusQuery) {
+        int expectedQuery = pendingStatusQueryType;
+        tinkPendingStatusQuery.compare_exchange_strong(
+            expectedQuery, TINK_STATUS_QUERY_NONE,
+            std::memory_order_release, std::memory_order_relaxed);
+      }
+      pendingIsStatusQuery = false;
+      pendingStatusQueryType = TINK_STATUS_QUERY_NONE;
       hasPendingFrame = false;
+      pendingFrameStarted = false;
       tinkTxHasPendingFrame = false;
       tinkTxPendingOffset = 0;
       tinkTxPendingLength = 0;
@@ -355,39 +450,37 @@ void tuh_cdc_rx_cb(uint8_t idx)
 
 void tinkSendStatusUpdateRequest()
 {
-  static String tinkUpdateMsgArray[TINK_MSG_END]={TINK_UPDATE_MSG_STRING_ARRAY};
-  static int tinkUpdateMsgIndex = 0;
+  static int tinkUpdateMsgIndex = TINK_STATUS_QUERY_MODEL;
 
-  // No power state check, always send
+  // Polling is independent of power state and never consumes command FIFO
+  // capacity. Only one query may be pending/in-flight at a time.
   if (TINK_UART_PORT_TYPE_USBC == myTink.activeUartPort)
   {
-    if (millis() - myTink.u1.lastStatusUpdateSendTime > TINK_STATUS_UPDATE_INTERVAL) 
+    if (millis() - myTink.u1.lastStatusUpdateSendTime > TINK_STATUS_UPDATE_INTERVAL)
     {
-#ifdef TINK_UART_DBG
-      debugPort->println("[U1] Sending status update request to U1");
-#endif
-      // Throttle attempts even when the TX queue is full. Otherwise a
-      // rejected enqueue is retried on every Core 0 loop iteration.
       myTink.u1.lastStatusUpdateSendTime = millis();
-      if (sendMessageToUsbFtdi(tinkUpdateMsgArray[tinkUpdateMsgIndex], myTink.u1Uart))
-      {
-        tinkUpdateMsgIndex++;
-        tinkUpdateMsgIndex %= TINK_MSG_END;
+#ifdef TINK_UART_DBG
+      debugPort->println("[U1] Scheduling status update request");
+#endif
+      int expectedQuery = TINK_STATUS_QUERY_NONE;
+      if (tinkPendingStatusQuery.compare_exchange_strong(
+              expectedQuery, tinkUpdateMsgIndex,
+              std::memory_order_release, std::memory_order_relaxed)) {
+        tinkUpdateMsgIndex = (tinkUpdateMsgIndex + 1) % TINK_MSG_END;
       }
     }
   } else {
-    if (millis() - myTink.u5.lastStatusUpdateSendTime > TINK_STATUS_UPDATE_INTERVAL) 
+    if (millis() - myTink.u5.lastStatusUpdateSendTime > TINK_STATUS_UPDATE_INTERVAL)
     {
-#ifdef TINK_UART_DBG
-      debugPort->println("[U5] Sending status update request to U5");
-#endif
-      // Throttle attempts even when the TX queue is full. Otherwise a
-      // rejected enqueue is retried on every Core 0 loop iteration.
       myTink.u5.lastStatusUpdateSendTime = millis();
-      if(sendMessageToSerialUart(tinkUpdateMsgArray[tinkUpdateMsgIndex], myTink.u5Uart))
-      {
-        tinkUpdateMsgIndex++;
-        tinkUpdateMsgIndex %= TINK_MSG_END;
+#ifdef TINK_UART_DBG
+      debugPort->println("[U5] Scheduling status update request");
+#endif
+      int expectedQuery = TINK_STATUS_QUERY_NONE;
+      if (tinkPendingStatusQuery.compare_exchange_strong(
+              expectedQuery, tinkUpdateMsgIndex,
+              std::memory_order_release, std::memory_order_relaxed)) {
+        tinkUpdateMsgIndex = (tinkUpdateMsgIndex + 1) % TINK_MSG_END;
       }
     }
   }
@@ -473,16 +566,14 @@ void tink_parseSerialMessage(const char* msg, int len, bool* portHasUpdate) {
   }  
 }
 
-void sendMessageToTink(String msg) 
+void sendMessageToTink(String msg)
 {
-  // NO send unless power is confirmed ON!
-  // Queue every accepted command; Core 1 applies the transmission interval.
-  if (TINK_POWER_OFF != myTink.powerState) {
-    if (TINK_UART_PORT_TYPE_HD15 == myTink.activeUartPort) {
-      sendMessageToSerialUart(msg, myTink.u5Uart);
-    } else if (TINK_UART_PORT_TYPE_USBC == myTink.activeUartPort) {
-      sendMessageToUsbFtdi(msg, myTink.u1Uart);
-    }
+  // The shared enqueue helper applies the ON-only command gate and the
+  // explicit power-on-from-sleep exception.
+  if (TINK_UART_PORT_TYPE_HD15 == myTink.activeUartPort) {
+    sendMessageToSerialUart(msg, myTink.u5Uart);
+  } else if (TINK_UART_PORT_TYPE_USBC == myTink.activeUartPort) {
+    sendMessageToUsbFtdi(msg, myTink.u1Uart);
   }
 }
 
@@ -666,15 +757,14 @@ static void tinkStateDigest() {
   } else {
     if (millis() - myTink.u5.lastMessageReceiveTime > TINK_UART_TIMEOUT)
     {
-      // No U1 + no U5 update = Power unknown, Tink device present unknown
-      myTink.powerState = TINK_POWER_UNKNOWN;
-
-      // No U1 + no update + boot time over
-      if (millis() - tinkPowerOnAttemptTime > ((RT4K_PRO_BOOT_TIME>RT4K_CE_BOOT_TIME)?RT4K_PRO_BOOT_TIME:RT4K_CE_BOOT_TIME))
-      {
-        // turn off power transition
+      // No U1 + no U5 reply after the boot window means the device is OFF.
+      if (millis() - tinkPowerOnAttemptTime >
+          ((RT4K_PRO_BOOT_TIME > RT4K_CE_BOOT_TIME) ? RT4K_PRO_BOOT_TIME : RT4K_CE_BOOT_TIME)) {
+        myTink.powerState = TINK_POWER_OFF;
         tinkPowerStateTransition = false;
-      }      
+      } else {
+        myTink.powerState = TINK_POWER_UNKNOWN;
+      }
     } else {
       // No U1 + U5 update
       myTink.powerState = TINK_POWER_ON;
