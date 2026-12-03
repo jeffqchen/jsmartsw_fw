@@ -442,7 +442,6 @@ void tink_uartInit() {
   PICO_U5_UART_PORT_SW.setTX(PICO_U5_TX_PIN);
   PICO_U5_UART_PORT_SW.setRX(PICO_U5_RX_PIN);
   PICO_U5_UART_PORT_SW.begin(TINK_U5_UART_BAUD_RATE, TINK_U5_UART_CONFIG);
-  tink_enqueueTxLine(TINK_UART_COMMAND_ECHO_VERSION);
 }
 
 void tink_svsInputChange(unsigned int newInput) {
