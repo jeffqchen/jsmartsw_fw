@@ -59,8 +59,8 @@ bool dualSense_is_hardware(uint8_t dev_addr)
 
 bool dualSense_is_registeredInstance(uint8_t dev_addr, uint8_t instance)
 {
-  return (  dualSense_is_hardware(dev_addr)       &&
-            dev_addr == registeredDaddr     &&
+  // This check is also used by Core 0 tick processing, so it must not query TinyUSB.
+  return (  dev_addr == registeredDaddr     &&
             instance == registeredInstance  &&
             deviceMounted                   );
 }
