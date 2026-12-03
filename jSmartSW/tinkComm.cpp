@@ -92,6 +92,10 @@ static queue_t tinkRxLineQueue;
 static queue_t tinkTxLineQueue;
 static bool tinkLineQueuesInitialized = false;
 
+// Enforce command spacing at the point of transmission, not when queued.
+static unsigned long tinkLastTxTime = 0;
+static bool tinkHasTransmitted = false;
+
 static char tinkRxAssembly[TINK_LINE_MAX_LENGTH];
 static uint16_t tinkRxAssemblyLength = 0;
 static uint8_t tinkRxAssemblySource = TINK_UART_PORT_TYPE_END;
@@ -164,15 +168,28 @@ static void tink_serviceTxQueue() {
   }
   if (!hasPendingLine) return;
 
+  // Apply the command rate limit to actual wire transmissions. The FIFO
+  // retains commands that arrive sooner than the permitted interval.
+  if (tinkHasTransmitted &&
+      millis() - tinkLastTxTime <= TINK_COMMAND_RATE_CONTROL_PERIOD) {
+    return;
+  }
+
   // U1 has priority whenever it is mounted. Keep the line pending until
   // the selected transport has enough room for the complete line.
   if (myTink.u1.portPresent) {
     if (myTink.u1Uart->availableForWrite() >= (int)(strlen(pendingLine.text) + 2)) {
       myTink.u1Uart->println(pendingLine.text);
+      myTink.u1.lastMessageSendTime = millis();
+      tinkLastTxTime = myTink.u1.lastMessageSendTime;
+      tinkHasTransmitted = true;
       hasPendingLine = false;
     }
   } else if (myTink.u5Uart->availableForWrite() >= (int)(strlen(pendingLine.text) + 2)) {
     myTink.u5Uart->println(pendingLine.text);
+    myTink.u5.lastMessageSendTime = millis();
+    tinkLastTxTime = myTink.u5.lastMessageSendTime;
+    tinkHasTransmitted = true;
     hasPendingLine = false;
   }
 }
@@ -270,7 +287,7 @@ void tinkSendStatusUpdateRequest()
       {
         tinkUpdateMsgIndex++;
         tinkUpdateMsgIndex %= TINK_MSG_END;
-        myTink.u1.lastMessageSendTime = myTink.u1.lastStatusUpdateSendTime = millis();
+        myTink.u1.lastStatusUpdateSendTime = millis();
       }
     }
   } else {
@@ -283,7 +300,7 @@ void tinkSendStatusUpdateRequest()
       {
         tinkUpdateMsgIndex++;
         tinkUpdateMsgIndex %= TINK_MSG_END;
-        myTink.u5.lastMessageSendTime = myTink.u5.lastStatusUpdateSendTime = millis();
+        myTink.u5.lastStatusUpdateSendTime = millis();
       }
     }
   }
@@ -372,24 +389,12 @@ void tink_parseSerialMessage(const char* msg, int len, bool* portHasUpdate) {
 void sendMessageToTink(String msg) 
 {
   // NO send unless power is confirmed ON!
-  if (TINK_POWER_OFF != myTink.powerState)
-  {
+  // Queue every accepted command; Core 1 applies the transmission interval.
+  if (TINK_POWER_OFF != myTink.powerState) {
     if (TINK_UART_PORT_TYPE_HD15 == myTink.activeUartPort) {
-      if (millis() - myTink.u5.lastMessageSendTime > TINK_COMMAND_RATE_CONTROL_PERIOD)
-      {
-        if(sendMessageToSerialUart(msg, myTink.u5Uart))
-        {
-          myTink.u5.lastMessageSendTime = millis();
-        }
-      }
-    } else if (TINK_UART_PORT_TYPE_USBC == myTink.activeUartPort) {  //using USB CDC communication
-      if (millis() - myTink.u1.lastMessageSendTime > TINK_COMMAND_RATE_CONTROL_PERIOD)
-      {
-        if (sendMessageToUsbFtdi(msg, myTink.u1Uart))
-        {
-          myTink.u1.lastMessageSendTime = millis();
-        }
-      }
+      sendMessageToSerialUart(msg, myTink.u5Uart);
+    } else if (TINK_UART_PORT_TYPE_USBC == myTink.activeUartPort) {
+      sendMessageToUsbFtdi(msg, myTink.u1Uart);
     }
   }
 }
@@ -614,15 +619,9 @@ void tink_remoteWakeFromSleep() {
   //sendMessageToTink(TINK_UART_COMMAND_POWER_ON_FROM_SLEEP);
   if (false == myTink.u1.portPresent)
   {
-    if(sendMessageToSerialUart(String(TINK_UART_COMMAND_POWER_ON_FROM_SLEEP), myTink.u5Uart))
-    {
-      myTink.u5.lastMessageSendTime = millis();
-    }
+    sendMessageToSerialUart(String(TINK_UART_COMMAND_POWER_ON_FROM_SLEEP), myTink.u5Uart);
   } else {
-    if (sendMessageToUsbFtdi(String(TINK_UART_COMMAND_POWER_ON_FROM_SLEEP), myTink.u1Uart))
-    {
-      myTink.u1.lastMessageSendTime = millis();
-    }
+    sendMessageToUsbFtdi(String(TINK_UART_COMMAND_POWER_ON_FROM_SLEEP), myTink.u1Uart);
   }
 }
 
