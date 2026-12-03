@@ -115,6 +115,7 @@ static volatile uint32_t tinkTxQueuedLineCount = 0;
 static volatile uint32_t tinkTxQueueRejectCount = 0;
 static volatile uint32_t tinkTxCompletedU1Count = 0;
 static volatile uint32_t tinkTxCompletedU5Count = 0;
+static volatile uint32_t tinkTxCompletedStatusQueryCount = 0;
 static volatile uint32_t tinkTxWrittenByteCount = 0;
 static volatile uint32_t tinkTxPendingOffset = 0;
 static volatile uint32_t tinkTxPendingLength = 0;
@@ -358,6 +359,7 @@ static void tink_serviceTxQueue() {
       tinkLastTxTime = myTink.u1.lastMessageSendTime;
       tinkHasTransmitted = true;
       if (pendingIsStatusQuery) {
+        tinkTxCompletedStatusQueryCount++;
         myTink.u1.lastStatusUpdateSendTime = millis();
         int expectedQuery = pendingStatusQueryType;
         tinkPendingStatusQuery.compare_exchange_strong(
@@ -391,6 +393,7 @@ static void tink_serviceTxQueue() {
       tinkLastTxTime = myTink.u5.lastMessageSendTime;
       tinkHasTransmitted = true;
       if (pendingIsStatusQuery) {
+        tinkTxCompletedStatusQueryCount++;
         myTink.u5.lastStatusUpdateSendTime = millis();
         int expectedQuery = pendingStatusQueryType;
         tinkPendingStatusQuery.compare_exchange_strong(
@@ -679,9 +682,10 @@ void routine_tinkCommunication() {
                       (unsigned long)tinkRxParsedLineCount,
                       (unsigned long)tinkRxQueueDropCount,
                       (unsigned long)tinkRxOversizeLineCount);
-    debugPort->printf("[TX stats] queued=%lu rejected=%lu done_u1=%lu done_u5=%lu bytes=%lu pending=%u %lu/%lu last_src=%u last_line='%s'\n",
+    debugPort->printf("[TX stats] cmd_queued=%lu rejected=%lu status_queries=%lu done_u1=%lu done_u5=%lu bytes=%lu pending=%u %lu/%lu last_src=%u last_line='%s'\n",
                       (unsigned long)tinkTxQueuedLineCount,
                       (unsigned long)tinkTxQueueRejectCount,
+                      (unsigned long)tinkTxCompletedStatusQueryCount,
                       (unsigned long)tinkTxCompletedU1Count,
                       (unsigned long)tinkTxCompletedU5Count,
                       (unsigned long)tinkTxWrittenByteCount,
