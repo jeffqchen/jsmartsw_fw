@@ -173,8 +173,8 @@ static void tink_serviceTxQueue() {
 
     pendingLength = strlen(line.text);
     memcpy(pendingFrame, line.text, pendingLength);
-    pendingFrame[pendingLength++] = '\\r';
-    pendingFrame[pendingLength++] = '\\n';
+    pendingFrame[pendingLength++] = '\r';
+    pendingFrame[pendingLength++] = '\n';
     pendingOffset = 0;
     hasPendingFrame = true;
   }
