@@ -290,7 +290,7 @@ static void tink_serviceTxQueue() {
   if (sendU5ResynchronizingCarriageReturn) {
     SerialUART* transport = myTink.u5Uart;
     if (!transport->availableForWrite() ||
-        transport->write((uint8_t)'\\r') != 1) {
+        transport->write((uint8_t)'\r') != 1) {
       return;
     }
     sendU5ResynchronizingCarriageReturn = false;
