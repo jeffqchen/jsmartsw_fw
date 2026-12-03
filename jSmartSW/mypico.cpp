@@ -178,25 +178,36 @@ void jsmartsw_core1Setup()
   debugPort->flush();
 #endif
 
+  // Start the watchdog before hardware initialization so a startup hang
+  // cannot leave the MCU running indefinitely. Use a longer startup window
+  // for initialization routines; the normal runtime timeout is restored
+  // once both cores are ready.
+  watchdog_enable(PICO_WATCHDOG_STARTUP_TIMEOUT, true);
+
   ///////////////////////////////////////////
   // Hardware Init
   ///////////////////////////////////////////
   // Pico native hardware initialization
   ////Pico Built-in LED Init
   picoLedInit();
+  watchdog_update();
   // Initialize application-side Tink communication state.
   tink_commInit();
+  watchdog_update();
 
   //Read save data from flash
   readSaveDataFromFlash();
+  watchdog_update();
 
   //controller_init_deviceRegister();
 
   // Peripheral initialization
   //// RGB LED
   rgbLed_init();
+  watchdog_update();
   ////Screen
   screen_init();
+  watchdog_update();
 
   ///////////////////////////////////////////
   // End of Hardware Init
@@ -204,25 +215,30 @@ void jsmartsw_core1Setup()
 
   //check for stuck button
   keypadBootCheck();
+  watchdog_update();
 
   //boot animations
   ////OLED screen boot splash screen
   screen_bootSplash();
+  watchdog_update();
   ////RGB LED animation
   rgbLed_bootAnimation();
+  watchdog_update();
 
   ////OLED screen animation part B
   screen_bootAnimationA();
+  watchdog_update();
 
   // Switch mode to auto during initialization
   gswMode_changeToAuto();
+  watchdog_update();
 
   ////////////////////////////////////////////
   // Wait for core 2 to finish initialization
   while(!core2SetupFinish) ;
   ////////////////////////////////////////////
 
-  //enable hardware watchdog
+  // Restore the shorter runtime timeout now that startup is complete.
   watchdog_enable(PICO_WATCH_DOG_TIMEOUT, true);
 
   pico_setMainProgramMode(JSMARTSW_POST_BOOT);
