@@ -28,6 +28,11 @@ static bool stopCore2 = false;
 // jsmartsw_core1Loop() runs on hardware Core 0; jsmartsw_core2Loop() on Core 1.
 static volatile uint32_t hardwareCore0Heartbeat = 0;
 static volatile uint32_t hardwareCore1Heartbeat = 0;
+
+// Watchdog scratch[0..3] survive watchdog resets. scratch[4] is reserved by
+// the Pico SDK for watchdog_enable_caused_reboot().
+static constexpr uint32_t WATCHDOG_TRACE_MAGIC = 0x4A535744; // "JSWD"
+static uint32_t watchdogSupervisorFailureChecks = 0;
 static bool restartCore2 = false;
 static bool core2LoopFinished = false;
 
@@ -168,6 +173,10 @@ void jsmartsw_core1Setup()
   // watchdog_enable() timeout from other reset paths.
   const uint32_t resetReason = watchdog_hw->reason;
   const uint32_t watchdogScratch4 = watchdog_hw->scratch[4];
+  const uint32_t watchdogTraceMagic = watchdog_hw->scratch[0];
+  const uint32_t watchdogTraceCore0 = watchdog_hw->scratch[1];
+  const uint32_t watchdogTraceCore1 = watchdog_hw->scratch[2];
+  const uint32_t watchdogTraceSupervisor = watchdog_hw->scratch[3];
   const bool watchdogReset = watchdog_caused_reboot();
   const bool watchdogEnableReset = watchdog_enable_caused_reboot();
 
@@ -190,9 +199,31 @@ void jsmartsw_core1Setup()
     debugPort->flush();
   }
 
+  if (watchdogReset && watchdogTraceMagic == WATCHDOG_TRACE_MAGIC)
+  {
+    debugPort->printf(
+      "[JSW_DBG] Watchdog trace: core0_loop=%lu core1_loop=%lu supervisor=0x%08lx failures=%lu core0_progress=%u core1_progress=%u\n",
+      (unsigned long)watchdogTraceCore0,
+      (unsigned long)watchdogTraceCore1,
+      (unsigned long)watchdogTraceSupervisor,
+      (unsigned long)(watchdogTraceSupervisor & 0xFFu),
+      (unsigned int)((watchdogTraceSupervisor >> 8) & 1u),
+      (unsigned int)((watchdogTraceSupervisor >> 9) & 1u));
+    debugPort->flush();
+  }
+  else if (watchdogReset)
+  {
+    debugPort->println("[JSW_DBG] Watchdog trace: no runtime snapshot available");
+    debugPort->flush();
+  }
+
   debugPort->println("[JSW_DBG] Starting initialization...");
   debugPort->flush();
 #endif
+
+  // Consume the previous boot's trace marker. A fresh marker is written only
+  // after runtime watchdog supervision is enabled below.
+  watchdog_hw->scratch[0] = 0;
 
   // Start the watchdog before hardware initialization so a startup hang
   // cannot leave the MCU running indefinitely. Use a longer startup window
@@ -257,6 +288,9 @@ void jsmartsw_core1Setup()
 
   // Restore the shorter runtime timeout now that startup is complete.
   watchdog_enable(PICO_WATCH_DOG_TIMEOUT, true);
+  watchdogSupervisorFailureChecks = 0;
+  watchdog_hw->scratch[3] = 0;
+  watchdog_hw->scratch[0] = WATCHDOG_TRACE_MAGIC;
 
   pico_setMainProgramMode(JSMARTSW_POST_BOOT);
 
@@ -341,8 +375,10 @@ void jsmartsw_core1Loop()
   // Check that both hardware cores have made progress before feeding the watchdog.
   routine_watchdogSupervisor();
 
-  // This loop runs on hardware Core 0.
+  // This loop runs on hardware Core 0. Keep its last completed iteration in
+  // watchdog scratch so it remains available after a watchdog reset.
   hardwareCore0Heartbeat++;
+  watchdog_hw->scratch[1] = hardwareCore0Heartbeat;
 }
 
 void jsmartsw_core2Loop()
@@ -390,8 +426,10 @@ void jsmartsw_core2Loop()
   #endif
   }
 
-  // This loop runs on hardware Core 1.
+  // This loop runs on hardware Core 1. Keep its last completed iteration in
+  // watchdog scratch so it remains available after a watchdog reset.
   hardwareCore1Heartbeat++;
+  watchdog_hw->scratch[2] = hardwareCore1Heartbeat;
   core2LoopFinished = true;
 }
 
@@ -422,6 +460,23 @@ static void routine_watchdogSupervisor()
 
   lastCore0Heartbeat = currentCore0Heartbeat;
   lastCore1Heartbeat = currentCore1Heartbeat;
+
+  // Record the latest supervision result before deciding whether to feed.
+  // Bits 0..7: consecutive failed checks; bit 8: Core 0 progressed;
+  // bit 9: Core 1 progressed.
+  if (core0Progressed && core1Progressed)
+  {
+    watchdogSupervisorFailureChecks = 0;
+  }
+  else if (watchdogSupervisorFailureChecks < 0xFFu)
+  {
+    watchdogSupervisorFailureChecks++;
+  }
+
+  watchdog_hw->scratch[3] =
+      (watchdogSupervisorFailureChecks & 0xFFu) |
+      (core0Progressed ? (1u << 8) : 0u) |
+      (core1Progressed ? (1u << 9) : 0u);
 
   // Never feed the watchdog unless both cores have progressed since the
   // previous supervision check. If either core stalls, the watchdog expires.
