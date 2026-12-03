@@ -41,12 +41,12 @@ Adafruit_USBH_CDC cdcUart;
 bool tinkActivity = false;
 unsigned long lastTinkActivityTime = 0;
 
-bool u1lowerBaudRateSet = false;
-bool u1BaudRateChangeStep1 = false;
-bool u1BaudRateChangeStep2 = false;
-bool u1BaudRateChangeStep3 = false;
+volatile bool u1lowerBaudRateSet = false;
+volatile bool u1BaudRateChangeStep1 = false;
+volatile bool u1BaudRateChangeStep2 = false;
+volatile bool u1BaudRateChangeStep3 = false;
 unsigned long u1BaudChangeTimeoutWindowTime = 0;
-unsigned long u1BaudChangeWindowTime = 0;
+volatile unsigned long u1BaudChangeWindowTime = 0;
 
 /////////////// FUNCTION PROTOTYPES ////////////////
 static void sniffRt4kState();
