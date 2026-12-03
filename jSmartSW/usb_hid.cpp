@@ -35,7 +35,7 @@ static const uint CONTROLLER_STATE_QUEUE_DEPTH = 32;
 
 unsigned long lastReportUpdateTime = 0;
 
-static bool controllerStateEqual(const game_controller_data &a, const game_controller_data &b)
+bool controller_stateEqual(const game_controller_data &a, const game_controller_data &b)
 {
   return a.dpad_up == b.dpad_up &&
          a.dpad_down == b.dpad_down &&
@@ -305,7 +305,7 @@ void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t cons
   {
     lastReportUpdateTime = millis();
 
-    if (!controllerStateEqual(producerControllerData, immediateControllerData))
+    if (!controller_stateEqual(producerControllerData, immediateControllerData))
     {
       producerControllerData = immediateControllerData;
 
