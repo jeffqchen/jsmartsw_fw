@@ -68,17 +68,6 @@ enum {
 
 #define USB_NATIVE_HOST_ROOT_PORT 0
 
-// Circular Buffer Definition
-#define CIRCULAR_BUFFER_SIZE  512 // Must be a power of 2 (e.g., 32, 64, 128, 256)
-#define CIRCULAR_BUFFER_MASK  (CIRCULAR_BUFFER_SIZE - 1)
-
-typedef struct {
-    uint8_t buffer[CIRCULAR_BUFFER_SIZE];
-    volatile uint16_t head; // Written by ISR/Producer
-    volatile uint16_t tail; // Read by Main Loop/Consumer
-    volatile bool pushLock;
-} SerialBuffer;
-
 // Tink device type
 enum {
   RT4K_Pro = 0,
@@ -181,8 +170,6 @@ typedef struct {
   unsigned long lastStatusUpdateSendTime;
   unsigned long lastMessageSendTime;
   unsigned long lastMessageReceiveTime;
-  SerialBuffer* circularBuf;
-  char* messageFrame;
 } tinkUartStateEntry;
 
 typedef struct {
