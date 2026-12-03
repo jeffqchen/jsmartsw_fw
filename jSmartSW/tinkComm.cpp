@@ -763,6 +763,7 @@ void routine_tinkCommunication() {
 #ifdef TINK_UART_DBG
   if (millis() - tinkRxLastReportTime >= 1000) {
     tinkRxLastReportTime = millis();
+#ifdef UART_QUEUE_DBG
     debugPort->printf("[RX stats] complete=%lu parsed=%lu queue_drops=%lu oversized=%lu\n",
                       (unsigned long)tinkRxCompleteLineCount,
                       (unsigned long)tinkRxParsedLineCount,
@@ -780,6 +781,7 @@ void routine_tinkCommunication() {
                       (unsigned long)tinkTxPendingLength,
                       (unsigned int)tinkTxLastCompletedSource,
                       tinkTxLastCompletedLine);
+#endif
     const bool usbHostActive = tuh_rhport_is_active(USB_NATIVE_HOST_ROOT_PORT);
     const bool usbRootPortConnected =
         usbHostActive && hcd_port_connect_status(USB_NATIVE_HOST_ROOT_PORT);
