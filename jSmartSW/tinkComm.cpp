@@ -108,6 +108,19 @@ static volatile uint32_t tinkRxOversizeLineCount = 0;
 static uint32_t tinkRxParsedLineCount = 0;
 static uint32_t tinkRxLastReportTime = 0;
 
+// TX diagnostics: counters are updated by the queue producer/Core 0 and
+// transport consumer/Core 1, then reported from Core 0.
+static volatile uint32_t tinkTxQueuedLineCount = 0;
+static volatile uint32_t tinkTxQueueRejectCount = 0;
+static volatile uint32_t tinkTxCompletedU1Count = 0;
+static volatile uint32_t tinkTxCompletedU5Count = 0;
+static volatile uint32_t tinkTxWrittenByteCount = 0;
+static volatile uint32_t tinkTxPendingOffset = 0;
+static volatile uint32_t tinkTxPendingLength = 0;
+static volatile bool tinkTxHasPendingFrame = false;
+static char tinkTxLastCompletedLine[TINK_LINE_MAX_LENGTH] = {};
+static volatile uint8_t tinkTxLastCompletedSource = TINK_UART_PORT_TYPE_END;
+
 static bool tink_enqueueTxLine(const String& message);
 static void tink_receiveByte(uint8_t source, uint8_t value);
 static void tink_processRxLines();
@@ -153,12 +166,21 @@ static void tink_receiveByte(uint8_t source, uint8_t value) {
 }
 
 static bool tink_enqueueTxLine(const String& message) {
-  if (!tinkLineQueuesInitialized || message.length() >= TINK_LINE_MAX_LENGTH) return false;
+  if (!tinkLineQueuesInitialized || message.length() >= TINK_LINE_MAX_LENGTH) {
+    tinkTxQueueRejectCount++;
+    return false;
+  }
 
   TinkTxLine line = {};
   memcpy(line.text, message.c_str(), message.length());
   line.text[message.length()] = '\0';
-  return queue_try_add(&tinkTxLineQueue, &line);
+  if (!queue_try_add(&tinkTxLineQueue, &line)) {
+    tinkTxQueueRejectCount++;
+    return false;
+  }
+
+  tinkTxQueuedLineCount++;
+  return true;
 }
 
 static void tink_processRxLines() {
@@ -190,7 +212,11 @@ static void tink_serviceTxQueue() {
     pendingFrame[pendingLength++] = '\n';
     pendingOffset = 0;
     hasPendingFrame = true;
+    tinkTxHasPendingFrame = true;
   }
+
+  tinkTxPendingOffset = pendingOffset;
+  tinkTxPendingLength = pendingLength;
 
   // Pace complete lines. The interval starts only after the LF byte has
   // been accepted by the selected transport's non-blocking write().
@@ -207,12 +233,21 @@ static void tink_serviceTxQueue() {
       size_t written = transport->write((uint8_t)pendingFrame[pendingOffset]);
       if (written != 1) break;
       pendingOffset++;
+      tinkTxWrittenByteCount++;
+      tinkTxPendingOffset = pendingOffset;
     }
     if (pendingOffset == pendingLength) {
       myTink.u1.lastMessageSendTime = millis();
+      tinkTxCompletedU1Count++;
+      memcpy(tinkTxLastCompletedLine, pendingFrame, pendingLength - 2);
+      tinkTxLastCompletedLine[pendingLength - 2] = '\0';
+      tinkTxLastCompletedSource = TINK_UART_PORT_TYPE_USBC;
       tinkLastTxTime = myTink.u1.lastMessageSendTime;
       tinkHasTransmitted = true;
       hasPendingFrame = false;
+      tinkTxHasPendingFrame = false;
+      tinkTxPendingOffset = 0;
+      tinkTxPendingLength = 0;
     }
   } else {
     SerialUART* transport = myTink.u5Uart;
@@ -220,12 +255,21 @@ static void tink_serviceTxQueue() {
       size_t written = transport->write((uint8_t)pendingFrame[pendingOffset]);
       if (written != 1) break;
       pendingOffset++;
+      tinkTxWrittenByteCount++;
+      tinkTxPendingOffset = pendingOffset;
     }
     if (pendingOffset == pendingLength) {
       myTink.u5.lastMessageSendTime = millis();
+      tinkTxCompletedU5Count++;
+      memcpy(tinkTxLastCompletedLine, pendingFrame, pendingLength - 2);
+      tinkTxLastCompletedLine[pendingLength - 2] = '\0';
+      tinkTxLastCompletedSource = TINK_UART_PORT_TYPE_HD15;
       tinkLastTxTime = myTink.u5.lastMessageSendTime;
       tinkHasTransmitted = true;
       hasPendingFrame = false;
+      tinkTxHasPendingFrame = false;
+      tinkTxPendingOffset = 0;
+      tinkTxPendingLength = 0;
     }
   }
 }
@@ -503,6 +547,17 @@ void routine_tinkCommunication() {
                       (unsigned long)tinkRxParsedLineCount,
                       (unsigned long)tinkRxQueueDropCount,
                       (unsigned long)tinkRxOversizeLineCount);
+    debugPort->printf("[TX stats] queued=%lu rejected=%lu done_u1=%lu done_u5=%lu bytes=%lu pending=%u %lu/%lu last_src=%u last_line='%s'\n",
+                      (unsigned long)tinkTxQueuedLineCount,
+                      (unsigned long)tinkTxQueueRejectCount,
+                      (unsigned long)tinkTxCompletedU1Count,
+                      (unsigned long)tinkTxCompletedU5Count,
+                      (unsigned long)tinkTxWrittenByteCount,
+                      (unsigned int)tinkTxHasPendingFrame,
+                      (unsigned long)tinkTxPendingOffset,
+                      (unsigned long)tinkTxPendingLength,
+                      (unsigned int)tinkTxLastCompletedSource,
+                      tinkTxLastCompletedLine);
   }
 #endif
 
