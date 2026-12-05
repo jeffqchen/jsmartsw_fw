@@ -168,6 +168,7 @@ void jsmartsw_core1Setup()
   debugPort->println("\n=[ jSmartSW Debug ]=");
   debugPort->flush();
 
+#ifdef WATCHDOG_DBG
   // Capture reset diagnostics before watchdog_enable() or other initialization
   // can change watchdog state. The scratch value helps distinguish an SDK
   // watchdog_enable() timeout from other reset paths.
@@ -219,7 +220,8 @@ void jsmartsw_core1Setup()
 
   debugPort->println("[JSW_DBG] Starting initialization...");
   debugPort->flush();
-#endif
+#endif // WATCHDOG_DBG
+#endif // DEBUG
 
   // Consume the previous boot's trace marker. A fresh marker is written only
   // after runtime watchdog supervision is enabled below.
@@ -294,7 +296,7 @@ void jsmartsw_core1Setup()
 
   pico_setMainProgramMode(JSMARTSW_POST_BOOT);
 
-  #ifdef DEBUG
+  #ifdef WATCHDOG_DBG
     debugPort->println("[JSW_DBG] Complete!");
     debugPort->flush();
   #endif
