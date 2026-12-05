@@ -268,7 +268,9 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
     // Match the HID wrapper's SET_REPORT request, but submit it directly
     // so this diagnostic callback can inspect result and actual_len.
     tusb_control_request_t request = {};
-    request.bmRequestType = TU_REQ_TYPE_CLASS | TU_REQ_TYPE_RECIPIENT_INTERFACE | TU_DIR_OUT;
+    request.bmRequestType_bit.recipient = TUSB_REQ_RCPT_INTERFACE;
+    request.bmRequestType_bit.type = TUSB_REQ_TYPE_CLASS;
+    request.bmRequestType_bit.direction = TUSB_DIR_OUT;
     request.bRequest = HID_REQ_CONTROL_SET_REPORT;
     request.wValue = tu_htole16(tu_u16(HID_REPORT_TYPE_FEATURE, DS4_DONGLE_SHUTDOWN));
     request.wIndex = tu_htole16(0);
