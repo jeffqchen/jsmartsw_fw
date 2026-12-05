@@ -231,7 +231,7 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
     if (accepted) {
       ds4ShutdownTransferInFlight.store(true, std::memory_order_release);
 #ifdef DS4_SHUTDOWN_DBG
-      debugPort->printf("[DS4] Dongle shutdown request queued (attempt %u/%u, instance=%u)\\n",
+      debugPort->printf("[DS4] Dongle shutdown request queued (attempt %u/%u, instance=%u)\n",
                         ds4ShutdownAttemptCount, DS4_SHUTDOWN_MAX_ATTEMPTS, registeredCommandInstance);
 #endif
     } else {
@@ -239,7 +239,7 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
         ds4ShutdownRequestPending.store(true, std::memory_order_release);
       }
 #ifdef DS4_SHUTDOWN_DBG
-      debugPort->printf("[DS4] Dongle shutdown request rejected (attempt %u/%u, instance=%u)%s\\n",
+      debugPort->printf("[DS4] Dongle shutdown request rejected (attempt %u/%u, instance=%u)%s\n",
                         ds4ShutdownAttemptCount, DS4_SHUTDOWN_MAX_ATTEMPTS, registeredCommandInstance,
                         ds4ShutdownAttemptCount < DS4_SHUTDOWN_MAX_ATTEMPTS ? "; retry pending" : "; giving up");
 #endif
