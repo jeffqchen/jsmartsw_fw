@@ -325,7 +325,7 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
     static uint32_t suppressedOutputReportCount = 0;
     ++suppressedOutputReportCount;
     if (suppressedOutputReportCount == 1 || (suppressedOutputReportCount % 100) == 0) {
-      debugPort->printf("[DS4] Normal output report suppressed (count=%lu)\\n",
+      debugPort->printf("[DS4] Normal output report suppressed (count=%lu)\n",
                         (unsigned long)suppressedOutputReportCount);
     }
 #endif
