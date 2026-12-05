@@ -424,10 +424,18 @@ void ds4_hid_set_report_complete(uint8_t dev_addr, uint8_t instance, uint8_t rep
       dev_addr == registeredDaddr && instance == registeredCommandInstance &&
       report_id == DS4_DONGLE_SHUTDOWN && report_type == HID_REPORT_TYPE_FEATURE) {
     ds4ShutdownTransferInFlight = false;
-    ds4ShutdownRequestSent = true;
+    if (len >= sizeof(sony_ds4_feature_report_t)) {
+      ds4ShutdownRequestSent = true;
 #ifdef DS4_DBG
-    debugPort->printf("[DS4] Dongle shutdown transfer completed (length=%u)\n", len);
+      debugPort->printf("[DS4] Dongle shutdown transfer completed (length=%u)\n", len);
 #endif
+    } else {
+      // A short/failed transfer must not permanently suppress another attempt.
+      ds4ShutdownRequestSent = false;
+#ifdef DS4_DBG
+      debugPort->printf("[DS4] Dongle shutdown transfer incomplete (length=%u); will retry\n", len);
+#endif
+    }
   }
 }
 
