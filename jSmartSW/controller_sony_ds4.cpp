@@ -52,7 +52,7 @@ unsigned long ds4LastActivityTime = 0;
 bool ds4ShutdownRequestSent = true;
 static bool ds4IsSonyAdapter = false;
 static std::atomic<bool> ds4ShutdownRequestPending(false);
-static bool ds4ShutdownTransferInFlight = false;
+static std::atomic<bool> ds4ShutdownTransferInFlight(false);
 
 ////////////////////////////////////////////////////
 // check if device is Sony DualShock 4
@@ -214,14 +214,14 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
   }  
 
   if (ds4ShutdownRequestPending.exchange(false, std::memory_order_acq_rel) &&
-      !ds4ShutdownTransferInFlight && ds4IsSonyAdapter && ds4ConnectedToDongle &&
+      !ds4ShutdownTransferInFlight.load(std::memory_order_acquire) && ds4IsSonyAdapter && ds4ConnectedToDongle &&
       registeredDaddr == dev_addr) {
     static sony_ds4_feature_report_t shutdownReport = {};
     shutdownReport.data = 0x02;
     const bool accepted = tuh_hid_set_report(registeredDaddr, registeredCommandInstance,
         DS4_DONGLE_SHUTDOWN, HID_REPORT_TYPE_FEATURE, &shutdownReport, sizeof(shutdownReport));
     if (accepted) {
-      ds4ShutdownTransferInFlight = true;
+      ds4ShutdownTransferInFlight.store(true, std::memory_order_release);
 #ifdef DS4_DBG
       debugPort->println("[DS4] Dongle shutdown request queued");
 #endif
@@ -294,7 +294,7 @@ void ds4_umount(uint8_t dev_addr, uint8_t instance)
     ds4DongleControllerConnectedPreviously = DS4_DONGLE_CONTROLLER_NOT_CONNECTED;
     ds4ShutdownRequestSent = true;
     ds4ShutdownRequestPending.store(false, std::memory_order_release);
-    ds4ShutdownTransferInFlight = false;
+    ds4ShutdownTransferInFlight.store(false, std::memory_order_release);
     registeredCommandInstance = 1;
 
     #ifdef DS4_DBG
@@ -441,7 +441,7 @@ void ds4_hid_set_report_complete(uint8_t dev_addr, uint8_t instance, uint8_t rep
 
 void ds4_housekeepingRoutine() {
   if (!deviceMounted || !ds4IsSonyAdapter || !ds4ConnectedToDongle ||
-      ds4ShutdownRequestSent || ds4ShutdownTransferInFlight) return;
+      ds4ShutdownRequestSent || ds4ShutdownTransferInFlight.load(std::memory_order_acquire)) return;
 
   if (millis() - ds4LastActivityTime >= DS4_IDLE_SHUTDOWN_TIME) {
     // Core 0 queues intent; TinyUSB is called from the Core 1 HID callback.
