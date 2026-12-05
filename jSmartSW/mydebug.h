@@ -22,11 +22,15 @@
   //#define INJECT_FAKE_DATA
 
   //#define TINK_DBG
-  #define TINK_UART_DBG
+  //#define TINK_UART_DBG
   //#define UART_QUEUE_DBG  // RX/TX FIFO statistics
   //#define TINK_STATE_DBG  // Disabled: noisy repeated state logging can stall Core 0
   //#define TINK_PWR_DBG
   //#define CDC_DBG
+
+  // Additional diagnostics introduced during the FIFO/watchdog/USB investigation.
+  //#define WATCHDOG_DBG    // Reset reason and per-core watchdog snapshots
+  //#define USB_HOST_DBG    // USB host registers/events and CDC lifecycle
 
   //#define SIGNAL_IN_DBG
   //#define SIGNAL_OUT_DBG
