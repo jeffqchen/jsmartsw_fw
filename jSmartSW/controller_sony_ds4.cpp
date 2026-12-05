@@ -222,12 +222,12 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
         DS4_DONGLE_SHUTDOWN, HID_REPORT_TYPE_FEATURE, &shutdownReport, sizeof(shutdownReport));
     if (accepted) {
       ds4ShutdownTransferInFlight.store(true, std::memory_order_release);
-#ifdef DS4_DBG
+#ifdef DS4_SHUTDOWN_DBG
       debugPort->println("[DS4] Dongle shutdown request queued");
 #endif
     } else {
       ds4ShutdownRequestPending.store(true, std::memory_order_release);
-#ifdef DS4_DBG
+#ifdef DS4_SHUTDOWN_DBG
       debugPort->println("[DS4] Dongle shutdown request rejected; will retry");
 #endif
     }
@@ -259,7 +259,7 @@ bool ds4_mount(uint8_t dev_addr, uint8_t instance)
     uint16_t vid, pid;
     tuh_vid_pid_get(dev_addr, &vid, &pid);
     ds4IsSonyAdapter = (DS4_SONY_VID == vid && DS4_SONY_ADAPTER_PID == pid);
-#ifdef DS4_DBG
+#ifdef DS4_SHUTDOWN_DBG
     debugPort->printf("[DS4] HID interface mounted: addr=%u instance=%u gamepad=%u command=%u\n",
                       dev_addr, instance, registeredGamepadInstance, registeredCommandInstance);
 #endif
@@ -426,13 +426,13 @@ void ds4_hid_set_report_complete(uint8_t dev_addr, uint8_t instance, uint8_t rep
     ds4ShutdownTransferInFlight = false;
     if (len >= sizeof(sony_ds4_feature_report_t)) {
       ds4ShutdownRequestSent = true;
-#ifdef DS4_DBG
+#ifdef DS4_SHUTDOWN_DBG
       debugPort->printf("[DS4] Dongle shutdown transfer completed (length=%u)\n", len);
 #endif
     } else {
       // A short/failed transfer must not permanently suppress another attempt.
       ds4ShutdownRequestSent = false;
-#ifdef DS4_DBG
+#ifdef DS4_SHUTDOWN_DBG
       debugPort->printf("[DS4] Dongle shutdown transfer incomplete (length=%u); will retry\n", len);
 #endif
     }
