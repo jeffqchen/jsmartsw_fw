@@ -110,6 +110,7 @@ static volatile uint32_t tinkRxQueueDropCount = 0;
 static volatile uint32_t tinkRxOversizeLineCount = 0;
 static uint32_t tinkRxParsedLineCount = 0;
 static uint32_t tinkRxLastReportTime = 0;
+static uint32_t tinkUsbLastReportTime = 0;
 
 // TX diagnostics: counters are updated by the queue producer/Core 0 and
 // transport consumer/Core 1, then reported from Core 0.
@@ -760,10 +761,9 @@ void routine_tinkCommunication() {
   // Consume only complete lines delivered by the transport core.
   tink_processRxLines();
 
-#ifdef TINK_UART_DBG
+#ifdef UART_QUEUE_DBG
   if (millis() - tinkRxLastReportTime >= 1000) {
     tinkRxLastReportTime = millis();
-#ifdef UART_QUEUE_DBG
     debugPort->printf("[RX stats] complete=%lu parsed=%lu queue_drops=%lu oversized=%lu\n",
                       (unsigned long)tinkRxCompleteLineCount,
                       (unsigned long)tinkRxParsedLineCount,
@@ -781,7 +781,12 @@ void routine_tinkCommunication() {
                       (unsigned long)tinkTxPendingLength,
                       (unsigned int)tinkTxLastCompletedSource,
                       tinkTxLastCompletedLine);
+  }
 #endif
+
+#ifdef USB_HOST_DBG
+  if (millis() - tinkUsbLastReportTime >= 1000) {
+    tinkUsbLastReportTime = millis();
     const bool usbHostActive = tuh_rhport_is_active(USB_NATIVE_HOST_ROOT_PORT);
     const bool usbRootPortConnected =
         usbHostActive && hcd_port_connect_status(USB_NATIVE_HOST_ROOT_PORT);
