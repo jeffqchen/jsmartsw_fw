@@ -436,6 +436,13 @@ void ds4_executeTick (holding_left_right holdState, uint8_t dev_addr, uint8_t in
 
 void ds4_hid_set_report_complete(uint8_t dev_addr, uint8_t instance, uint8_t report_id, uint8_t report_type, uint16_t len)
 {
+#ifdef DS4_SHUTDOWN_DBG
+  if (ds4IsSonyAdapter && ds4ShutdownTransferInFlight.load(std::memory_order_acquire)) {
+    debugPort->printf("[DS4] Set-report callback received: addr=%u instance=%u report=0x%02X type=%u length=%u\\n",
+                      dev_addr, instance, report_id, report_type, len);
+  }
+#endif
+
   if (ds4IsSonyAdapter && ds4ShutdownTransferInFlight &&
       dev_addr == registeredDaddr && instance == registeredCommandInstance &&
       report_id == DS4_DONGLE_SHUTDOWN && report_type == HID_REPORT_TYPE_FEATURE) {
