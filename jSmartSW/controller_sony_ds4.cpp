@@ -339,6 +339,23 @@ bool ds4_mount(uint8_t dev_addr, uint8_t instance)
 #ifdef DS4_SHUTDOWN_DBG
     debugPort->printf("[DS4] HID interface mounted: addr=%u instance=%u gamepad=%u command=%u\n",
                       dev_addr, instance, registeredGamepadInstance, registeredCommandInstance);
+
+    // The bool returned by tuh_hid_itf_get_info() only indicates success.
+    // The actual USB bInterfaceNumber is in itf_info.desc.bInterfaceNumber.
+    tuh_itf_info_t itf_info = {};
+    const bool info_available = tuh_hid_itf_get_info(dev_addr, instance, &itf_info);
+    if (info_available) {
+      debugPort->printf("[DS4] HID descriptor: instance=%u interface_number=%u alternate=%u endpoints=%u class=0x%02X subclass=0x%02X protocol=0x%02X\n",
+                        instance,
+                        itf_info.desc.bInterfaceNumber,
+                        itf_info.desc.bAlternateSetting,
+                        itf_info.desc.bNumEndpoints,
+                        itf_info.desc.bInterfaceClass,
+                        itf_info.desc.bInterfaceSubClass,
+                        itf_info.desc.bInterfaceProtocol);
+    } else {
+      debugPort->printf("[DS4] HID descriptor lookup failed: instance=%u\n", instance);
+    }
 #endif
 
     if ( !tuh_hid_receive_report(dev_addr, instance) )
