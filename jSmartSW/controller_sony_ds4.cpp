@@ -346,10 +346,10 @@ bool ds4_mount(uint8_t dev_addr, uint8_t instance)
       registeredInterfaceNumber = itf_info.desc.bInterfaceNumber;
     }
 #ifdef DS4_SHUTDOWN_DBG
-    debugPort->printf("[DS4] HID interface mounted: addr=%u instance=%u gamepad=%u command=%u\\n",
+    debugPort->printf("[DS4] HID interface mounted: addr=%u instance=%u gamepad=%u command=%u\n",
                       dev_addr, instance, registeredGamepadInstance, registeredCommandInstance);
     if (registeredInterfaceNumberValid) {
-      debugPort->printf("[DS4] HID descriptor: instance=%u interface_number=%u alternate=%u endpoints=%u class=0x%02X subclass=0x%02X protocol=0x%02X\\n",
+      debugPort->printf("[DS4] HID descriptor: instance=%u interface_number=%u alternate=%u endpoints=%u class=0x%02X subclass=0x%02X protocol=0x%02X\n",
                         instance,
                         registeredInterfaceNumber,
                         itf_info.desc.bAlternateSetting,
@@ -358,7 +358,7 @@ bool ds4_mount(uint8_t dev_addr, uint8_t instance)
                         itf_info.desc.bInterfaceSubClass,
                         itf_info.desc.bInterfaceProtocol);
     } else {
-      debugPort->printf("[DS4] HID descriptor lookup failed: instance=%u\\n", instance);
+      debugPort->printf("[DS4] HID descriptor lookup failed: instance=%u\n", instance);
     }
 #endif
 
