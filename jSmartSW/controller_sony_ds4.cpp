@@ -319,6 +319,16 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
   // so they cannot interfere with the adapter's shutdown processing.
   if (!ds4ShutdownCompleted.load(std::memory_order_acquire)) {
     tuh_hid_send_report(registeredDaddr, registeredGamepadInstance, DS4_OUTPUT_REPORT_SET_CONTROLLER_STATE, &ds4_output_report, sizeof(ds4_output_report));
+  } else {
+#ifdef DS4_SHUTDOWN_DBG
+    // Confirm that this path is reached and normal output reports are being skipped.
+    static uint32_t suppressedOutputReportCount = 0;
+    ++suppressedOutputReportCount;
+    if (suppressedOutputReportCount == 1 || (suppressedOutputReportCount % 100) == 0) {
+      debugPort->printf("[DS4] Normal output report suppressed (count=%lu)\\n",
+                        (unsigned long)suppressedOutputReportCount);
+    }
+#endif
   }
 }
 
