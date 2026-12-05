@@ -34,6 +34,8 @@ const device_id_entry supportedDevices[NUM_OF_DS4_DEVICES] = {DS4_VID_PID_ARRAY}
 static uint8_t registeredDaddr = 0;
 static uint8_t registeredGamepadInstance = 0;
 static uint8_t registeredCommandInstance = 0;
+static uint8_t registeredInterfaceNumber = 0;
+static bool registeredInterfaceNumberValid = false;
 static bool deviceMounted = false;
 static bool deviceActivity = false;
 
@@ -55,7 +57,7 @@ static bool ds4IsSonyAdapter = false;
 static std::atomic<bool> ds4ShutdownRequestPending(false);
 static std::atomic<bool> ds4ShutdownTransferInFlight(false);
 static uint8_t ds4ShutdownAttemptCount = 0;
-static constexpr uint8_t DS4_SHUTDOWN_MAX_ATTEMPTS = 10;
+static constexpr uint8_t DS4_SHUTDOWN_MAX_ATTEMPTS = 1;
 
 
 // Completion callback for the direct EP0 SET_REPORT diagnostic.
@@ -259,7 +261,7 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
 
   if (ds4ShutdownRequestPending.load(std::memory_order_acquire) &&
       !ds4ShutdownTransferInFlight.load(std::memory_order_acquire) &&
-      ds4IsSonyAdapter && ds4ConnectedToDongle && registeredDaddr == dev_addr &&
+      ds4IsSonyAdapter && ds4ConnectedToDongle && registeredInterfaceNumberValid && registeredDaddr == dev_addr &&
       ds4ShutdownAttemptCount < DS4_SHUTDOWN_MAX_ATTEMPTS &&
       ds4ShutdownRequestPending.exchange(false, std::memory_order_acq_rel)) {
     static sony_ds4_feature_report_t shutdownReport = {};
@@ -273,7 +275,7 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
     request.bmRequestType_bit.direction = TUSB_DIR_OUT;
     request.bRequest = HID_REQ_CONTROL_SET_REPORT;
     request.wValue = tu_htole16(tu_u16(HID_REPORT_TYPE_FEATURE, DS4_DONGLE_SHUTDOWN));
-    request.wIndex = tu_htole16(0);
+    request.wIndex = tu_htole16(registeredInterfaceNumber);
     request.wLength = tu_htole16(sizeof(shutdownReport));
 
     tuh_xfer_t xfer = {};
@@ -289,9 +291,9 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
     const bool accepted = tuh_control_xfer(&xfer);
     if (accepted) {
 #ifdef DS4_SHUTDOWN_DBG
-      debugPort->printf("[DS4] Direct shutdown control request queued (attempt %u/%u, addr=%u, wIndex=0, report=0x%02X, type=%u)\n",
+      debugPort->printf("[DS4] Direct shutdown control request queued (attempt %u/%u, addr=%u, wIndex=%u, report=0x%02X, type=%u)\n",
                         ds4ShutdownAttemptCount, DS4_SHUTDOWN_MAX_ATTEMPTS,
-                        registeredDaddr, DS4_DONGLE_SHUTDOWN, HID_REPORT_TYPE_FEATURE);
+                        registeredDaddr, registeredInterfaceNumber, DS4_DONGLE_SHUTDOWN, HID_REPORT_TYPE_FEATURE);
 #endif
     } else {
       ds4ShutdownTransferInFlight.store(false, std::memory_order_release);
@@ -336,25 +338,27 @@ bool ds4_mount(uint8_t dev_addr, uint8_t instance)
     uint16_t vid, pid;
     tuh_vid_pid_get(dev_addr, &vid, &pid);
     ds4IsSonyAdapter = (DS4_SONY_VID == vid && DS4_SONY_ADAPTER_PID == pid);
-#ifdef DS4_SHUTDOWN_DBG
-    debugPort->printf("[DS4] HID interface mounted: addr=%u instance=%u gamepad=%u command=%u\n",
-                      dev_addr, instance, registeredGamepadInstance, registeredCommandInstance);
 
-    // The bool returned by tuh_hid_itf_get_info() only indicates success.
-    // The actual USB bInterfaceNumber is in itf_info.desc.bInterfaceNumber.
+    // Retain the actual USB interface number for the adapter Feature Report.
     tuh_itf_info_t itf_info = {};
-    const bool info_available = tuh_hid_itf_get_info(dev_addr, instance, &itf_info);
-    if (info_available) {
-      debugPort->printf("[DS4] HID descriptor: instance=%u interface_number=%u alternate=%u endpoints=%u class=0x%02X subclass=0x%02X protocol=0x%02X\n",
+    registeredInterfaceNumberValid = tuh_hid_itf_get_info(dev_addr, instance, &itf_info);
+    if (registeredInterfaceNumberValid) {
+      registeredInterfaceNumber = itf_info.desc.bInterfaceNumber;
+    }
+#ifdef DS4_SHUTDOWN_DBG
+    debugPort->printf("[DS4] HID interface mounted: addr=%u instance=%u gamepad=%u command=%u\\n",
+                      dev_addr, instance, registeredGamepadInstance, registeredCommandInstance);
+    if (registeredInterfaceNumberValid) {
+      debugPort->printf("[DS4] HID descriptor: instance=%u interface_number=%u alternate=%u endpoints=%u class=0x%02X subclass=0x%02X protocol=0x%02X\\n",
                         instance,
-                        itf_info.desc.bInterfaceNumber,
+                        registeredInterfaceNumber,
                         itf_info.desc.bAlternateSetting,
                         itf_info.desc.bNumEndpoints,
                         itf_info.desc.bInterfaceClass,
                         itf_info.desc.bInterfaceSubClass,
                         itf_info.desc.bInterfaceProtocol);
     } else {
-      debugPort->printf("[DS4] HID descriptor lookup failed: instance=%u\n", instance);
+      debugPort->printf("[DS4] HID descriptor lookup failed: instance=%u\\n", instance);
     }
 #endif
 
@@ -383,6 +387,8 @@ void ds4_umount(uint8_t dev_addr, uint8_t instance)
     deviceActivity = false;
     registeredDaddr = 0;
     registeredGamepadInstance = 0;
+    registeredInterfaceNumber = 0;
+    registeredInterfaceNumberValid = false;
     ds4IsSonyAdapter = false;
     ds4ConnectedToDongle = false;
     ds4DongleControllerConnectedPreviously = DS4_DONGLE_CONTROLLER_NOT_CONNECTED;
