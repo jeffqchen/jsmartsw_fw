@@ -281,15 +281,18 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
     xfer.buffer = reinterpret_cast<uint8_t*>(&shutdownReport);
     xfer.complete_cb = ds4_shutdown_control_xfer_complete;
     xfer.user_data = 0;
+    // Mark in-flight before submission so a fast completion cannot race
+    // with setting the flag after tuh_control_xfer() returns.
+    ds4ShutdownTransferInFlight.store(true, std::memory_order_release);
     const bool accepted = tuh_control_xfer(&xfer);
     if (accepted) {
-      ds4ShutdownTransferInFlight.store(true, std::memory_order_release);
 #ifdef DS4_SHUTDOWN_DBG
       debugPort->printf("[DS4] Direct shutdown control request queued (attempt %u/%u, addr=%u, wIndex=0, report=0x%02X, type=%u)\n",
                         ds4ShutdownAttemptCount, DS4_SHUTDOWN_MAX_ATTEMPTS,
                         registeredDaddr, DS4_DONGLE_SHUTDOWN, HID_REPORT_TYPE_FEATURE);
 #endif
     } else {
+      ds4ShutdownTransferInFlight.store(false, std::memory_order_release);
       if (ds4ShutdownAttemptCount < DS4_SHUTDOWN_MAX_ATTEMPTS) {
         ds4ShutdownRequestPending.store(true, std::memory_order_release);
       }
