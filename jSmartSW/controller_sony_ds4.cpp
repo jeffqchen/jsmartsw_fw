@@ -1,4 +1,5 @@
 #include "class/hid/hid.h"
+#include "host/usbh.h"
 #include "mydebug.h"
 
 #include <Arduino.h>
@@ -266,21 +267,20 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
     ++ds4ShutdownAttemptCount;
     // Match the HID wrapper's SET_REPORT request, but submit it directly
     // so this diagnostic callback can inspect result and actual_len.
-    tusb_control_request_t request = {
-      .bmRequestType = TU_REQ_TYPE_CLASS | TU_REQ_TYPE_RECIPIENT_INTERFACE | TU_DIR_OUT,
-      .bRequest = HID_REQ_CONTROL_SET_REPORT,
-      .wValue = tu_htole16(tu_u16(HID_REPORT_TYPE_FEATURE, DS4_DONGLE_SHUTDOWN)),
-      .wIndex = tu_htole16(0),
-      .wLength = tu_htole16(sizeof(shutdownReport))
-    };
-    tuh_xfer_t xfer = {
-      .daddr = registeredDaddr,
-      .ep_addr = 0,
-      .setup = &request,
-      .buffer = reinterpret_cast<uint8_t*>(&shutdownReport),
-      .complete_cb = ds4_shutdown_control_xfer_complete,
-      .user_data = 0
-    };
+    tusb_control_request_t request = {};
+    request.bmRequestType = TU_REQ_TYPE_CLASS | TU_REQ_TYPE_RECIPIENT_INTERFACE | TU_DIR_OUT;
+    request.bRequest = HID_REQ_CONTROL_SET_REPORT;
+    request.wValue = tu_htole16(tu_u16(HID_REPORT_TYPE_FEATURE, DS4_DONGLE_SHUTDOWN));
+    request.wIndex = tu_htole16(0);
+    request.wLength = tu_htole16(sizeof(shutdownReport));
+
+    tuh_xfer_t xfer = {};
+    xfer.daddr = registeredDaddr;
+    xfer.ep_addr = 0;
+    xfer.setup = &request;
+    xfer.buffer = reinterpret_cast<uint8_t*>(&shutdownReport);
+    xfer.complete_cb = ds4_shutdown_control_xfer_complete;
+    xfer.user_data = 0;
     const bool accepted = tuh_control_xfer(&xfer);
     if (accepted) {
       ds4ShutdownTransferInFlight.store(true, std::memory_order_release);
@@ -300,7 +300,8 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
                         ds4ShutdownAttemptCount < DS4_SHUTDOWN_MAX_ATTEMPTS
                           ? "; retry pending" : "; giving up");
 #endif
-    }  }
+    }
+  }
 
   tuh_hid_send_report(registeredDaddr, registeredGamepadInstance, DS4_OUTPUT_REPORT_SET_CONTROLLER_STATE, &ds4_output_report, sizeof(ds4_output_report));
 }
