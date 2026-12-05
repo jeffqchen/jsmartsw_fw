@@ -56,6 +56,7 @@ bool ds4ShutdownRequestSent = true;
 static bool ds4IsSonyAdapter = false;
 static std::atomic<bool> ds4ShutdownRequestPending(false);
 static std::atomic<bool> ds4ShutdownTransferInFlight(false);
+static std::atomic<bool> ds4ShutdownCompleted(false);
 static uint8_t ds4ShutdownAttemptCount = 0;
 static constexpr uint8_t DS4_SHUTDOWN_MAX_ATTEMPTS = 1;
 
@@ -79,8 +80,9 @@ static void ds4_shutdown_control_xfer_complete(tuh_xfer_t* xfer)
   if (xfer->result == XFER_RESULT_SUCCESS &&
       xfer->actual_len >= sizeof(sony_ds4_feature_report_t)) {
     ds4ShutdownRequestSent = true;
+    ds4ShutdownCompleted.store(true, std::memory_order_release);
 #ifdef DS4_SHUTDOWN_DBG
-    debugPort->println("[DS4] Dongle shutdown control transfer completed");
+    debugPort->println("[DS4] Dongle shutdown control transfer completed; suppressing further output reports");
 #endif
   } else {
     ds4ShutdownRequestSent = false;
@@ -174,6 +176,7 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
       ds4LastActivityTime = millis();
       ds4ShutdownRequestSent = false;
       ds4ShutdownAttemptCount = 0;
+      ds4ShutdownCompleted.store(false, std::memory_order_release);
     } else {
       deviceActivity = false;
 
@@ -199,6 +202,7 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
           deviceActivity = true;
           ds4ShutdownRequestSent = false;
           ds4ShutdownAttemptCount = 0;
+          ds4ShutdownCompleted.store(false, std::memory_order_release);
 #ifdef DS4_DBG
           debugPort->println("[DS4] Controller connected to dongle");
 #endif          
@@ -209,6 +213,7 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
         deviceActivity = false;
         ds4ShutdownRequestSent = true;
         ds4ShutdownAttemptCount = 0;
+        ds4ShutdownCompleted.store(false, std::memory_order_release);
 
         // Just disconnected
         if (DS4_DONGLE_CONTROLLER_CONNECTED == ds4DongleControllerConnectedPreviously)
@@ -310,7 +315,11 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
     }
   }
 
-  tuh_hid_send_report(registeredDaddr, registeredGamepadInstance, DS4_OUTPUT_REPORT_SET_CONTROLLER_STATE, &ds4_output_report, sizeof(ds4_output_report));
+  // Once the E2 shutdown request completes, stop sending normal output reports
+  // so they cannot interfere with the adapter's shutdown processing.
+  if (!ds4ShutdownCompleted.load(std::memory_order_acquire)) {
+    tuh_hid_send_report(registeredDaddr, registeredGamepadInstance, DS4_OUTPUT_REPORT_SET_CONTROLLER_STATE, &ds4_output_report, sizeof(ds4_output_report));
+  }
 }
 
 ////////////////////////////////////////////////////
