@@ -45,9 +45,8 @@
 
   //#define CONTROLLER_DBG
 
-  // DS4 adapter shutdown diagnostics are independent of the broader
-  // controller debug group, which is intentionally kept disabled.
-  #define DS4_DBG
+  // Focused adapter-shutdown diagnostics; does not enable general controller logs.
+  #define DS4_SHUTDOWN_DBG
 
   #ifdef CONTROLLER_DBG
     #define HID_DBG
