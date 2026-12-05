@@ -56,6 +56,44 @@ static std::atomic<bool> ds4ShutdownTransferInFlight(false);
 static uint8_t ds4ShutdownAttemptCount = 0;
 static constexpr uint8_t DS4_SHUTDOWN_MAX_ATTEMPTS = 10;
 
+
+// Completion callback for the direct EP0 SET_REPORT diagnostic.
+// This exposes the transfer result and actual data-stage length.
+static void ds4_shutdown_control_xfer_complete(tuh_xfer_t* xfer)
+{
+#ifdef DS4_SHUTDOWN_DBG
+  const uint16_t setupValue = tu_le16toh(xfer->setup->wValue);
+  const uint16_t setupIndex = tu_le16toh(xfer->setup->wIndex);
+  debugPort->printf("[DS4] Direct control completion: result=%u actual_len=%lu wIndex=%u wValue=0x%04X wLength=%u\n",
+                    (unsigned)xfer->result,
+                    (unsigned long)xfer->actual_len,
+                    setupIndex, setupValue,
+                    (unsigned)tu_le16toh(xfer->setup->wLength));
+#endif
+
+  ds4ShutdownTransferInFlight.store(false, std::memory_order_release);
+
+  if (xfer->result == XFER_RESULT_SUCCESS &&
+      xfer->actual_len >= sizeof(sony_ds4_feature_report_t)) {
+    ds4ShutdownRequestSent = true;
+#ifdef DS4_SHUTDOWN_DBG
+    debugPort->println("[DS4] Dongle shutdown control transfer completed");
+#endif
+  } else {
+    ds4ShutdownRequestSent = false;
+    if (ds4ShutdownAttemptCount < DS4_SHUTDOWN_MAX_ATTEMPTS) {
+      ds4ShutdownRequestPending.store(true, std::memory_order_release);
+    }
+#ifdef DS4_SHUTDOWN_DBG
+    debugPort->printf("[DS4] Dongle shutdown control transfer did not complete (result=%u, actual_len=%lu); %s\n",
+                      (unsigned)xfer->result,
+                      (unsigned long)xfer->actual_len,
+                      ds4ShutdownAttemptCount < DS4_SHUTDOWN_MAX_ATTEMPTS
+                        ? "retry pending" : "giving up");
+#endif
+  }
+}
+
 ////////////////////////////////////////////////////
 // check if device is Sony DualShock 4
 bool ds4_is_hardware(uint8_t dev_addr)
@@ -226,25 +264,43 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
     static sony_ds4_feature_report_t shutdownReport = {};
     shutdownReport.data = 0x02;
     ++ds4ShutdownAttemptCount;
-    const bool accepted = tuh_hid_set_report(registeredDaddr, registeredCommandInstance,
-        DS4_DONGLE_SHUTDOWN, HID_REPORT_TYPE_FEATURE, &shutdownReport, sizeof(shutdownReport));
+    // Match the HID wrapper's SET_REPORT request, but submit it directly
+    // so this diagnostic callback can inspect result and actual_len.
+    tusb_control_request_t request = {
+      .bmRequestType = TU_REQ_TYPE_CLASS | TU_REQ_TYPE_RECIPIENT_INTERFACE | TU_DIR_OUT,
+      .bRequest = HID_REQ_CONTROL_SET_REPORT,
+      .wValue = tu_htole16(tu_u16(HID_REPORT_TYPE_FEATURE, DS4_DONGLE_SHUTDOWN)),
+      .wIndex = tu_htole16(0),
+      .wLength = tu_htole16(sizeof(shutdownReport))
+    };
+    tuh_xfer_t xfer = {
+      .daddr = registeredDaddr,
+      .ep_addr = 0,
+      .setup = &request,
+      .buffer = reinterpret_cast<uint8_t*>(&shutdownReport),
+      .complete_cb = ds4_shutdown_control_xfer_complete,
+      .user_data = 0
+    };
+    const bool accepted = tuh_control_xfer(&xfer);
     if (accepted) {
       ds4ShutdownTransferInFlight.store(true, std::memory_order_release);
 #ifdef DS4_SHUTDOWN_DBG
-      debugPort->printf("[DS4] Dongle shutdown request queued (attempt %u/%u, instance=%u)\n",
-                        ds4ShutdownAttemptCount, DS4_SHUTDOWN_MAX_ATTEMPTS, registeredCommandInstance);
+      debugPort->printf("[DS4] Direct shutdown control request queued (attempt %u/%u, addr=%u, wIndex=0, report=0x%02X, type=%u)\n",
+                        ds4ShutdownAttemptCount, DS4_SHUTDOWN_MAX_ATTEMPTS,
+                        registeredDaddr, DS4_DONGLE_SHUTDOWN, HID_REPORT_TYPE_FEATURE);
 #endif
     } else {
       if (ds4ShutdownAttemptCount < DS4_SHUTDOWN_MAX_ATTEMPTS) {
         ds4ShutdownRequestPending.store(true, std::memory_order_release);
       }
 #ifdef DS4_SHUTDOWN_DBG
-      debugPort->printf("[DS4] Dongle shutdown request rejected (attempt %u/%u, instance=%u)%s\n",
-                        ds4ShutdownAttemptCount, DS4_SHUTDOWN_MAX_ATTEMPTS, registeredCommandInstance,
-                        ds4ShutdownAttemptCount < DS4_SHUTDOWN_MAX_ATTEMPTS ? "; retry pending" : "; giving up");
+      debugPort->printf("[DS4] Direct shutdown control request rejected (attempt %u/%u, addr=%u)%s\n",
+                        ds4ShutdownAttemptCount, DS4_SHUTDOWN_MAX_ATTEMPTS,
+                        registeredDaddr,
+                        ds4ShutdownAttemptCount < DS4_SHUTDOWN_MAX_ATTEMPTS
+                          ? "; retry pending" : "; giving up");
 #endif
-    }
-  }
+    }  }
 
   tuh_hid_send_report(registeredDaddr, registeredGamepadInstance, DS4_OUTPUT_REPORT_SET_CONTROLLER_STATE, &ds4_output_report, sizeof(ds4_output_report));
 }
@@ -436,35 +492,7 @@ void ds4_executeTick (holding_left_right holdState, uint8_t dev_addr, uint8_t in
 
 void ds4_hid_set_report_complete(uint8_t dev_addr, uint8_t instance, uint8_t report_id, uint8_t report_type, uint16_t len)
 {
-#ifdef DS4_SHUTDOWN_DBG
-  if (ds4IsSonyAdapter && ds4ShutdownTransferInFlight.load(std::memory_order_acquire)) {
-    debugPort->printf("[DS4] Set-report callback received: addr=%u instance=%u report=0x%02X type=%u length=%u\\n",
-                      dev_addr, instance, report_id, report_type, len);
-  }
-#endif
-
-  if (ds4IsSonyAdapter && ds4ShutdownTransferInFlight &&
-      dev_addr == registeredDaddr && instance == registeredCommandInstance &&
-      report_id == DS4_DONGLE_SHUTDOWN && report_type == HID_REPORT_TYPE_FEATURE) {
-    ds4ShutdownTransferInFlight = false;
-    if (len >= sizeof(sony_ds4_feature_report_t)) {
-      ds4ShutdownRequestSent = true;
-#ifdef DS4_SHUTDOWN_DBG
-      debugPort->printf("[DS4] Dongle shutdown transfer completed (length=%u)\n", len);
-#endif
-    } else {
-      // A short/failed transfer must not permanently suppress another attempt.
-      ds4ShutdownRequestSent = false;
-      if (ds4ShutdownAttemptCount >= DS4_SHUTDOWN_MAX_ATTEMPTS) {
-#ifdef DS4_SHUTDOWN_DBG
-        debugPort->println("[DS4] Shutdown retry limit reached; giving up");
-#endif
-      }
-#ifdef DS4_SHUTDOWN_DBG
-      debugPort->printf("[DS4] Dongle shutdown transfer incomplete (length=%u); will retry\n", len);
-#endif
-    }
-  }
+  // Shutdown uses ds4_shutdown_control_xfer_complete() directly.
 }
 
 void ds4_housekeepingRoutine() {
