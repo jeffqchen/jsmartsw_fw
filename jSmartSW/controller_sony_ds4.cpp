@@ -2,6 +2,7 @@
 #include "mydebug.h"
 
 #include <Arduino.h>
+#include <atomic>
 
 #include "controller_sony_ds4.h"
 #include "usb_hid.h"
@@ -50,6 +51,8 @@ uint8_t ds4DongleControllerConnectedPreviously = DS4_DONGLE_CONTROLLER_NOT_CONNE
 unsigned long ds4LastActivityTime = 0;
 bool ds4ShutdownRequestSent = true;
 static bool ds4IsSonyAdapter = false;
+static std::atomic<bool> ds4ShutdownRequestPending(false);
+static bool ds4ShutdownTransferInFlight = false;
 
 ////////////////////////////////////////////////////
 // check if device is Sony DualShock 4
@@ -210,6 +213,26 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
     ds4DongleControllerConnectedPreviously = ds4_input_report.dongle_not_connected;
   }  
 
+  if (ds4ShutdownRequestPending.exchange(false, std::memory_order_acq_rel) &&
+      !ds4ShutdownTransferInFlight && ds4IsSonyAdapter && ds4ConnectedToDongle &&
+      registeredDaddr == dev_addr) {
+    static sony_ds4_feature_report_t shutdownReport = {};
+    shutdownReport.data = 0x02;
+    const bool accepted = tuh_hid_set_report(registeredDaddr, registeredCommandInstance,
+        DS4_DONGLE_SHUTDOWN, HID_REPORT_TYPE_FEATURE, &shutdownReport, sizeof(shutdownReport));
+    if (accepted) {
+      ds4ShutdownTransferInFlight = true;
+#ifdef DS4_DBG
+      debugPort->println("[DS4] Dongle shutdown request queued");
+#endif
+    } else {
+      ds4ShutdownRequestPending.store(true, std::memory_order_release);
+#ifdef DS4_DBG
+      debugPort->println("[DS4] Dongle shutdown request rejected; will retry");
+#endif
+    }
+  }
+
   tuh_hid_send_report(registeredDaddr, registeredGamepadInstance, DS4_OUTPUT_REPORT_SET_CONTROLLER_STATE, &ds4_output_report, sizeof(ds4_output_report));
 }
 
@@ -221,29 +244,25 @@ bool ds4_mount(uint8_t dev_addr, uint8_t instance)
   // Sony DualShock 4 [CUH-ZCT2x] Init
   if ( ds4_is_hardware(dev_addr) )
   {
-    if (!deviceMounted)
-    {
-      registeredDaddr = dev_addr;
-
-      if (instance == 0)
-      {
-        registeredGamepadInstance = instance;
-      } else {
-        registeredCommandInstance = instance;
+    registeredDaddr = dev_addr;
+    if (instance == 0) {
+      registeredGamepadInstance = instance;
+      if (!deviceMounted) {
+        deviceMounted = true;
+        deviceActivity = false;
+        ds4_defaultLedRumbleState();
       }
-      deviceMounted = true;
-      deviceActivity = false;
-
-      uint16_t vid, pid;
-      tuh_vid_pid_get(dev_addr, &vid, &pid);
-      ds4IsSonyAdapter = (DS4_SONY_VID == vid && DS4_SONY_ADAPTER_PID == pid);
-
-      ds4_defaultLedRumbleState();
-
-      #ifdef DS4_DBG
-        debugPort->println("[Controller] DS4 mounted!");
-      #endif
+    } else {
+      registeredCommandInstance = instance;
     }
+
+    uint16_t vid, pid;
+    tuh_vid_pid_get(dev_addr, &vid, &pid);
+    ds4IsSonyAdapter = (DS4_SONY_VID == vid && DS4_SONY_ADAPTER_PID == pid);
+#ifdef DS4_DBG
+    debugPort->printf("[DS4] HID interface mounted: addr=%u instance=%u gamepad=%u command=%u\n",
+                      dev_addr, instance, registeredGamepadInstance, registeredCommandInstance);
+#endif
 
     if ( !tuh_hid_receive_report(dev_addr, instance) )
     {
@@ -271,7 +290,12 @@ void ds4_umount(uint8_t dev_addr, uint8_t instance)
     registeredDaddr = 0;
     registeredGamepadInstance = 0;
     ds4IsSonyAdapter = false;
+    ds4ConnectedToDongle = false;
+    ds4DongleControllerConnectedPreviously = DS4_DONGLE_CONTROLLER_NOT_CONNECTED;
     ds4ShutdownRequestSent = true;
+    ds4ShutdownRequestPending.store(false, std::memory_order_release);
+    ds4ShutdownTransferInFlight = false;
+    registeredCommandInstance = 1;
 
     #ifdef DS4_DBG
       debugPort->println("[Controller] DS4 removed");
@@ -396,53 +420,24 @@ void ds4_executeTick (holding_left_right holdState, uint8_t dev_addr, uint8_t in
 
 void ds4_hid_set_report_complete(uint8_t dev_addr, uint8_t instance, uint8_t report_id, uint8_t report_type, uint16_t len)
 {
+  if (ds4IsSonyAdapter && ds4ShutdownTransferInFlight &&
+      dev_addr == registeredDaddr && instance == registeredCommandInstance &&
+      report_id == DS4_DONGLE_SHUTDOWN && report_type == HID_REPORT_TYPE_FEATURE) {
+    ds4ShutdownTransferInFlight = false;
+    ds4ShutdownRequestSent = true;
 #ifdef DS4_DBG
-    debugPort->printf(
-        "[DS4] SET_REPORT completed: ID=%02X, type=%02X, length=%u\n",
-        report_id, report_type, len
-    );
+    debugPort->printf("[DS4] Dongle shutdown transfer completed (length=%u)\n", len);
 #endif
+  }
 }
 
 void ds4_housekeepingRoutine() {
-  // Core 0 uses the adapter identity cached by the Core 1 mount callback.
-  if (!deviceMounted || !ds4IsSonyAdapter) return;
+  if (!deviceMounted || !ds4IsSonyAdapter || !ds4ConnectedToDongle ||
+      ds4ShutdownRequestSent || ds4ShutdownTransferInFlight) return;
 
-  // Idle power down routine
-  if (millis() - ds4LastActivityTime > DS4_IDLE_SHUTDOWN_TIME)
-  {
-    //DS4 wireless dongle
-    if (ds4IsSonyAdapter)
-    {
-      // If a controller is connected AND a shutdown request has not been sent
-      if( true == ds4ConnectedToDongle &&
-          false == ds4ShutdownRequestSent)
-      {
-        //send report
-        
-        static sony_ds4_feature_report_t shutDownReport = {0};
-        //shutDownReport.report_id = DS4_DONGLE_SHUTDOWN;
-        shutDownReport.data = 0x02;
-
-        bool result = tuh_hid_set_report ( registeredDaddr,          
-                                            registeredGamepadInstance,  
-                                            DS4_DONGLE_SHUTDOWN,        
-                                            HID_REPORT_TYPE_FEATURE,    
-                                            &shutDownReport,            
-                                            sizeof(shutDownReport));
-
-        ds4ShutdownRequestSent = true;
-
-#ifdef DS4_DBG        
-        if (true == result)          
-        {
-          debugPort->printf("[DS4] Dongle shutdown command sent successfully\n");
-        } else {
-          debugPort->printf("[DS4] Dongle shutdown command failed to sent\n");
-        }
-#endif    
-      }  
-    }
+  if (millis() - ds4LastActivityTime >= DS4_IDLE_SHUTDOWN_TIME) {
+    // Core 0 queues intent; TinyUSB is called from the Core 1 HID callback.
+    ds4ShutdownRequestPending.store(true, std::memory_order_release);
   }
 }
 
