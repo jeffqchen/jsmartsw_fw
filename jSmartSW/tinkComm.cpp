@@ -109,8 +109,12 @@ static volatile uint32_t tinkRxCompleteLineCount = 0;
 static volatile uint32_t tinkRxQueueDropCount = 0;
 static volatile uint32_t tinkRxOversizeLineCount = 0;
 static uint32_t tinkRxParsedLineCount = 0;
+#ifdef UART_QUEUE_DBG
 static uint32_t tinkRxLastReportTime = 0;
+#endif
+#ifdef USB_HOST_DBG
 static uint32_t tinkUsbLastReportTime = 0;
+#endif
 
 // TX diagnostics: counters are updated by the queue producer/Core 0 and
 // transport consumer/Core 1, then reported from Core 0.
