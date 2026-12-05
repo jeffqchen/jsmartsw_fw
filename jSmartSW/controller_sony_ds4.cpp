@@ -172,40 +172,6 @@ void process_sony_ds4(uint8_t const* report, uint16_t len, uint8_t dev_addr, uin
     }
     // End of DS4 wireless dongle special logic
 
-/*
-    // Idle power down routine
-    if (millis() - ds4LastActivityTime > DS4_IDLE_SHUTDOWN_TIME)
-    {
-      //DS4 wireless dongle
-      if (DS4_SONY_VID == vid && DS4_SONY_ADAPTER_PID == pid)
-      {
-        // If a controller is connected AND a shutdown request has not been sent
-        if( DS4_DONGLE_CONTROLLER_CONNECTED == ds4_input_report.dongle_not_connected &&
-            false == ds4ShutdownRequestSent)
-        {
-          
-          //send report           
-          static sony_ds4_feature_report_t shutDownReport = {0};
-          //shutDownReport.report_id = DS4_DONGLE_SHUTDOWN;
-          shutDownReport.data = 0x02;
-          
-          bool success = tuh_hid_set_report(dev_addr, instance, DS4_DONGLE_SHUTDOWN, HID_REPORT_TYPE_FEATURE, &shutDownReport, sizeof(shutDownReport));
-
-          ds4ShutdownRequestSent = true;
-
-#ifdef DS4_DBG
-          if (true == success)          
-          {
-            debugPort->println("[DS4] Dongle shutdown command sent successfully");
-          } else {
-            debugPort->println("[DS4] Dongle shutdown command failed to sent");
-          }
-#endif    
-        }  
-      }
-    }
-*/
-
     /////////////////////////////
     // Button Mapping
     /////////////////////////////
@@ -457,21 +423,18 @@ void ds4_housekeepingRoutine() {
         static sony_ds4_feature_report_t shutDownReport = {0};
         //shutDownReport.report_id = DS4_DONGLE_SHUTDOWN;
         shutDownReport.data = 0x02;
-        /*
-        bool success = tuh_hid_set_report ( registeredDaddr,          \
-                                            registeredGamepadInstance,  \
-                                            DS4_DONGLE_SHUTDOWN,        \
-                                            HID_REPORT_TYPE_FEATURE,    \
-                                            &shutDownReport,            \
+
+        bool result = tuh_hid_set_report ( registeredDaddr,          
+                                            registeredGamepadInstance,  
+                                            DS4_DONGLE_SHUTDOWN,        
+                                            HID_REPORT_TYPE_FEATURE,    
+                                            &shutDownReport,            
                                             sizeof(shutDownReport));
-        */
 
         ds4ShutdownRequestSent = true;
 
-#ifdef DS4_DBG
-        //bool success = true; // dummy yes
-        
-        if (true == success)          
+#ifdef DS4_DBG        
+        if (true == result)          
         {
           debugPort->printf("[DS4] Dongle shutdown command sent successfully\n");
         } else {
